@@ -27,7 +27,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-window-state = "2"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
-walkdir = "2"
+walkdir = "3"
 which = "8"
 
 [dev-dependencies]
