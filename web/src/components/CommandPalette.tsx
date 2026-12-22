@@ -134,7 +134,8 @@ function PaletteDialog({ placeholder, groups, onClose }: Omit<CommandPaletteProp
                     tabIndex={-1}
                     className={`palette-item ${isActive ? 'active' : ''}`}
                     data-active={isActive || undefined}
-                    onMouseEnter={() => setHighlight(flat.indexOf(item))}
+                    // A list that opens under a still pointer keeps its first choice.
+                    onMouseMove={(event) => { if ((event.movementX || event.movementY) && !isActive) setHighlight(flat.indexOf(item)); }}
                     onClick={() => runItem(item)}
                   >
                     {item.icon ? <span className="palette-icon">{item.icon}</span> : null}

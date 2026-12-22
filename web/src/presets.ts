@@ -55,7 +55,8 @@ export function capturePreset(graph: WorkflowGraph, sidecar: EditorSidecar, node
   };
 }
 
-function remapValue(value: JsonValue, ids: Map<string, string>): JsonValue {
+/** Points references at renamed nodes; references to anything else are kept as they are. */
+export function remapValue(value: JsonValue, ids: ReadonlyMap<string, string>): JsonValue {
   if (Array.isArray(value)) return value.map((item) => remapValue(item, ids));
   if (value && typeof value === 'object') {
     if (typeof value.$ref === 'string') {

@@ -1,5 +1,6 @@
 import { nodeFixtureRun } from './node-fixture';
 import { CHOICE_CATALOG, CHOICE_PROJECT } from './choice-fixture';
+import { projectStore } from './project-store';
 import type { StudioRuntime } from '../src/runtime';
 import type { CatalogEntry, CommandDocument, ModelPull, StudioDocument } from '../src/types';
 
@@ -12,7 +13,7 @@ const idle = (): ModelPull => ({ model: '', state: 'installed', percent: 100, re
 
 export const HARNESS_CATALOG: CatalogEntry[] = [
   { kind: 'text.prompt', title: 'Prompt', category: 'text', inputs: [{ name: 'text', type: 'string', required: true }], outputs: [{ name: 'text', type: 'string' }], requirements: { network_access: false } },
-  { kind: 'image.generate', title: 'Generate image', category: 'image', inputs: [{ name: 'prompt', type: 'string', required: true }, { name: 'model', type: 'string' }, { name: 'seed', type: 'number' }], outputs: [{ name: 'image', type: 'asset' }] },
+  { kind: 'image.generate', title: 'Generate image', category: 'image', inputs: [{ name: 'prompt', type: 'string', required: true }, { name: 'model', type: 'string' }, { name: 'seed', type: 'integer' }], outputs: [{ name: 'image', type: 'asset' }] },
   { kind: 'image.upscale', title: 'Upscale image', category: 'image', inputs: [{ name: 'image', type: 'asset', required: true }], outputs: [{ name: 'image', type: 'asset' }] },
   { kind: 'video.generate', title: 'Generate video', category: 'video', inputs: [{ name: 'prompt', type: 'string', required: true }, { name: 'image', type: 'asset', required: false }, { name: 'end_image', type: 'asset', required: false }, { name: 'model', type: 'string', required: false }], outputs: [{ name: 'video', type: 'asset' }], requirements: { network_access: true } },
   { kind: 'audio.generate', title: 'Generate audio', category: 'audio', inputs: [{ name: 'prompt', type: 'string' }], outputs: [{ name: 'audio', type: 'asset' }] },
@@ -31,7 +32,7 @@ export function createMockRuntime(example = false, templates = false, controls =
     templates: async () => ({ available: templates, document: ok({ templates: templates ? [
       { id: 'product-hero', title: 'Product hero', description: 'Create a product image and video.', tags: ['image', 'video'] },
     ] : [] }) }),
-    projects: async () => ({ projects: [] }),
+    ...projectStore(HARNESS_PROJECT),
     listRuns: async () => ({ runs: example ? [await nodeFixtureRun()] : [] }),
     inspectRun: async () => { if (example) return nodeFixtureRun(); throw new Error('harness: no runs'); },
     watchRun: async () => {},
@@ -44,10 +45,7 @@ export function createMockRuntime(example = false, templates = false, controls =
     inputAssetBlob: async () => new Blob([]),
     importAssets: async () => ({ assets: [] }),
     importRunArtifact: async () => ({ name: 'output.png', path: 'assets/harness/output.png', content_type: 'image/png', size_bytes: 100 }),
-    saveProject: async () => ({ status: 'ok', path: 'untitled' }),
-    loadProject: async () => { throw new Error('harness: no projects'); },
     exportProject: async (project) => ({ contract_version: 'mere.run/graph-studio-project.v1', ...project }),
-    importProject: async () => { throw new Error('harness: import unsupported'); },
     check: async () => ok({ valid: true }),
     comparePreflight: async () => ({ comparisons: [] }),
     compileProgram: async () => { throw new Error('harness: compile unsupported'); },

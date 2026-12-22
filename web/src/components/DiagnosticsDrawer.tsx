@@ -7,7 +7,6 @@ import {
   ChevronUp,
   CircleAlert,
   CircleHelp,
-  Command,
   Info,
 } from 'lucide-react';
 
@@ -87,9 +86,7 @@ function DiagnosticStatusbar({ open, title, severity, counts, mode, nodeCount, e
         {mode === 'pro' ? <><i /><span className="statusbar-executor">{executor}</span></> : null}
       </div>
       <div className="statusbar-right">
-        <span className={`mode-flag ${mode}`}>{mode === 'easy' ? 'Easy mode' : 'Pro mode'}</span>
-        <span className="kbd-hint" title="Command palette"><Command size={11} />K</span>
-        <button className="icon-button small ghost" onClick={onOpenHelp} title="Shortcuts and tips" aria-label="Shortcuts and tips"><CircleHelp size={14} /></button>
+        <button className="statusbar-help" onClick={onOpenHelp} title="Shortcuts and tips (?)" aria-label="Shortcuts and tips"><CircleHelp size={14} /> Help</button>
       </div>
     </div>
   );

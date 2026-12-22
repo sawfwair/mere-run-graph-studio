@@ -1,6 +1,6 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { CheckCircle2, FolderOpen, HardDrive, Network, TerminalSquare, X } from 'lucide-react';
+import { CheckCircle2, ChevronRight, FolderOpen, HardDrive, TerminalSquare, X } from 'lucide-react';
 
 import type { DesktopConfiguration, DesktopStatus } from '../runtime';
 
@@ -17,11 +17,11 @@ interface DesktopSetupProps {
 function SetupHeading({ status, settings, onCancel }: Pick<DesktopSetupProps, 'status' | 'settings' | 'onCancel'>) {
   return (
     <div className="setup-heading">
-      <span className="setup-mark"><Network size={28} /></span>
+      <span className="brand-mark"><img src="/brand/mark.svg" alt="" /></span>
       <div>
         <span className="setup-eyebrow">Mere Graph Studio {status.app_version}</span>
         <h1 id="setup-title">{settings ? 'Desktop settings' : 'Set up Graph Studio'}</h1>
-        <p>{settings ? 'Choose a workspace folder and the command-line tools that Graph Studio uses.' : `Graph Studio runs on ${status.platform} ${status.architecture}. Your workspace stores workflows and run records on this computer.`}</p>
+        <p>{settings ? 'Choose where your work is kept and which tools run it.' : 'Build image, video, and audio workflows, and run them on this computer.'}</p>
       </div>
       {onCancel ? <button className="icon-button setup-close" onClick={onCancel} title="Close settings" aria-label="Close settings"><X size={16} /></button> : null}
     </div>
@@ -62,10 +62,11 @@ function SetupFooter({ saving, settings, workspace, mereRun, onSubmit }: {
   mereRun: string;
   onSubmit: () => void;
 }) {
+  const missing = [mereRun.trim() ? '' : 'mere.run', workspace.trim() ? '' : 'a workspace folder'].filter(Boolean);
   return (
     <footer className="setup-footer">
-      <div><strong>Local workspace</strong><small>Graph Studio uses the mere.run command-line tools. Workflows store secret reference names, not secret values.</small></div>
-      <button className="command-button primary setup-continue" disabled={saving || !workspace.trim() || !mereRun.trim()} onClick={onSubmit}>
+      <small>{missing.length ? `Still needed: ${missing.join(' and ')}.` : 'You can change these later in Desktop settings.'}</small>
+      <button className="command-button primary setup-continue" disabled={saving || missing.length > 0} onClick={onSubmit}>
         {submitLabel(saving, settings)}
       </button>
     </footer>
@@ -108,18 +109,21 @@ export function DesktopSetup({ status, settings = false, saving, error, onSave, 
       <section className="setup-card" aria-labelledby="setup-title">
         <SetupHeading status={status} settings={settings} onCancel={onCancel} />
 
-        <div className="setup-grid">
-          <label className="setup-field">
-            <span><HardDrive size={16} /><strong>Workspace</strong><small>Projects, editor settings, and run records</small></span>
-            <div><input value={workspace} onChange={(event) => setWorkspace(event.target.value)} /><button onClick={() => void chooseWorkspace()} type="button"><FolderOpen size={15} /> Choose</button></div>
-          </label>
-          <CommandPathField title="mere.run" description="Required to validate and run workflows" path={mereRun} placeholder="Select the mere.run executable" available={status.mere_run.available} configuredPath={status.mere_run.path} version={status.mere_run.version} onPath={setMereRun} onChoose={() => void chooseCommand('Choose the mere.run executable', setMereRun)} />
-          <CommandPathField title="Workflow tools" description="Install Dataset Tools for templates, programs, and ComfyUI import" path={workflowTools} placeholder="Use the install managed by mere.run" available={status.workflow_tools.available} configuredPath={status.workflow_tools.path} version={status.workflow_tools.version} optional onPath={setWorkflowTools} onChoose={() => void chooseCommand('Choose workflow tools', setWorkflowTools)} />
-        </div>
-
-        {error ? <div className="setup-error" role="alert">{error}</div> : null}
         {tools}
 
+        <div className="setup-grid">
+          <label className="setup-field">
+            <span><HardDrive size={16} /><strong>Workspace folder</strong><small>Your workflows and everything they make are kept here</small></span>
+            <div><input value={workspace} onChange={(event) => setWorkspace(event.target.value)} /><button onClick={() => void chooseWorkspace()} type="button"><FolderOpen size={15} /> Choose</button></div>
+          </label>
+        </div>
+        <details className="setup-advanced" open={settings || undefined}>
+          <summary><ChevronRight size={14} /> Tool locations <small>Only if Graph Studio can’t find them</small></summary>
+          <CommandPathField title="mere.run" description="Required to validate and run workflows" path={mereRun} placeholder="Select the mere.run executable" available={status.mere_run.available} configuredPath={status.mere_run.path} version={status.mere_run.version} onPath={setMereRun} onChoose={() => void chooseCommand('Choose the mere.run executable', setMereRun)} />
+          <CommandPathField title="Workflow tools" description="Install Dataset Tools for templates, programs, and ComfyUI import" path={workflowTools} placeholder="Use the install managed by mere.run" available={status.workflow_tools.available} configuredPath={status.workflow_tools.path} version={status.workflow_tools.version} optional onPath={setWorkflowTools} onChoose={() => void chooseCommand('Choose workflow tools', setWorkflowTools)} />
+        </details>
+
+        {error ? <div className="setup-error" role="alert">{error}</div> : null}
         <SetupFooter saving={saving} settings={settings} workspace={workspace} mereRun={mereRun} onSubmit={submit} />
       </section>
     </main>

@@ -202,6 +202,14 @@ export function formatRelativeTime(iso: string, now = Date.now()): string {
   return new Date(iso).toLocaleDateString();
 }
 
+/** The workflow a run came from, read from its folder name; hosted runs have no folder. */
+export function runWorkflowName({ id, run_directory: directory }: { id: string; run_directory: string }): string | null {
+  const folder = directory.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
+  if (!folder.endsWith(`-${id}`)) return null;
+  const words = folder.slice(0, -id.length - 1).replaceAll('-', ' ');
+  return words ? `${words[0].toUpperCase()}${words.slice(1)}` : null;
+}
+
 export function formatDuration(startIso: string, endIso: string): string {
   const start = new Date(startIso).getTime();
   const end = new Date(endIso).getTime();
@@ -224,4 +232,15 @@ export function isSliderField(field: CatalogField): boolean {
 
 export function isLongTextField(field: CatalogField): boolean {
   return field.type === 'string' && (field.multiline === true || field.name === 'prompt' || field.name.endsWith('_prompt'));
+}
+
+/** Execution targets by the name a person would use; the reference stays the value. */
+export function targetLabel(reference: string): string {
+  if (reference === 'local') return 'This computer';
+  const separator = reference.indexOf(':');
+  if (separator < 0) return reference;
+  const kind = reference.slice(0, separator);
+  const name = reference.slice(separator + 1);
+  if (kind === 'relay') return name === 'fleet' ? 'Any connected machine' : name;
+  return kind === 'ssh' ? `${name} (SSH)` : reference;
 }

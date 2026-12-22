@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { StudioDocument } from './types';
 import { decodeStudioDocument, parseJsonValue } from './decode';
+import { continues, continuingEdit, type EditMark } from './edit-merging';
 
 const RECOVERY_KEY = 'mere.graph-studio.recovery.v1';
 const HISTORY_LIMIT = 100;
@@ -11,11 +12,14 @@ export interface DocumentHistory {
   present: StudioDocument;
   future: StudioDocument[];
   savedKey: string;
+  /** The edit that produced `present`, while a following edit may still join it. */
+  mark?: EditMark | null;
 }
 
 export interface DocumentHistoryController {
   document: StudioDocument;
-  commit: (update: StudioDocument | ((current: StudioDocument) => StudioDocument)) => void;
+  /** Pass `gesture` to join repeated commits of one continuing gesture into one undo step. */
+  commit: (update: StudioDocument | ((current: StudioDocument) => StudioDocument), gesture?: string) => void;
   /** The most recently rendered document, for handlers that resume after an await. */
   latest: () => StudioDocument;
   replace: (document: StudioDocument, saved: boolean) => void;
@@ -41,14 +45,22 @@ function withViewport(document: StudioDocument, source: StudioDocument): StudioD
     : { ...document, sidecar: { ...document.sidecar, viewport: source.sidecar.viewport } };
 }
 
-export function commitHistory(current: DocumentHistory, next: StudioDocument): DocumentHistory {
+export function commitHistory(
+  current: DocumentHistory,
+  next: StudioDocument,
+  { gesture, at = Date.now() }: { gesture?: string; at?: number } = {},
+): DocumentHistory {
   if (next === current.present) return current;
   if (documentKey(next) === documentKey(current.present)) return { ...current, present: next };
+  const key = gesture ?? continuingEdit(current.present, next);
+  const mark = key ? { key, at } : null;
+  if (continues(current.mark, mark)) return { ...current, present: next, future: [], mark };
   return {
     past: [...current.past, current.present].slice(-HISTORY_LIMIT),
     present: next,
     future: [],
     savedKey: current.savedKey,
+    mark,
   };
 }
 
@@ -94,8 +106,9 @@ export function useDocumentHistory(initial: StudioDocument, initialSaved: boolea
   const presentKey = useMemo(() => documentKey(history.present), [history.present]);
   const dirty = presentKey !== history.savedKey;
 
-  const commit = useCallback((update: StudioDocument | ((current: StudioDocument) => StudioDocument)) => {
-    setHistory((current) => commitHistory(current, typeof update === 'function' ? update(current.present) : update));
+  const commit = useCallback((update: StudioDocument | ((current: StudioDocument) => StudioDocument), gesture?: string) => {
+    const at = Date.now();
+    setHistory((current) => commitHistory(current, typeof update === 'function' ? update(current.present) : update, { gesture, at }));
   }, []);
   const latestDocument = useRef(history.present);
   useEffect(() => {

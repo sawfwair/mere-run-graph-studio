@@ -42,6 +42,18 @@ Studio has two presentation modes over one project model:
 - **Pro** adds reusable programs, executable JSON, multi-executor preparation,
   full schema editing, graph organization, and detailed run operations.
 
+A new workflow opens on a start screen. A sentence and a goal become a small
+connected graph, built only from kinds in the live catalog. Studio offers a goal
+only when the executor can do it.
+
+Before a run, the canvas names what is missing, such as an empty required field,
+and takes the person to it. This check reads the catalog and never replaces
+validation or preflight. A person can always choose to run anyway.
+
+Replacing an open workflow that has unsaved changes asks first, whether the new
+one comes from **New**, **Open**, an import, a template, or a shared link. The
+file dialogs show where a workflow is saved and warn before replacing another.
+
 Changing modes must not mutate executable or editor documents, silently change
 the executor, or discard selection and recovery state. Expert surfaces hidden
 by Easy mode return unchanged when Pro mode is restored.

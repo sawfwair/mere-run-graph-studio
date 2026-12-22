@@ -25,7 +25,9 @@ import {
   layoutEditorNodes,
   promoteNodeArgument,
   referencesWithPaths,
+  renameGraphInput,
   renameNode,
+  terminalNodes,
   renameGraphOutput,
   saveEditorSelection,
   wouldCreateDependencyCycle,
@@ -213,5 +215,26 @@ describe('graph editing', () => {
     expect(noted.sidecar.notes?.[noted.name].text).toContain('context');
     expect(selected.sidecar.selection_sets?.[selected.name].node_ids).toHaveLength(2);
     expect(JSON.stringify(connected)).not.toContain('selection_sets');
+  });
+});
+
+describe('workflow input names', () => {
+  it('renames one input without touching another that starts with the same letters', () => {
+    const graph = createGraph();
+    graph.inputs = { prompt: { type: 'string' }, 'prompt-2': { type: 'string' } };
+    graph.nodes = [{ id: 'render', kind: 'image.generate', arguments: { prompt: { $ref: 'inputs.prompt' }, extra: [{ $ref: 'inputs.prompt-2' }] } }];
+    const renamed = renameGraphInput(graph, { prompt: 'a', 'prompt-2': 'b' }, 'prompt', 'subject');
+    expect(renamed.graph.nodes[0].arguments).toEqual({ prompt: { $ref: 'inputs.subject' }, extra: [{ $ref: 'inputs.prompt-2' }] });
+    expect(renamed.values).toEqual({ subject: 'a', 'prompt-2': 'b' });
+  });
+
+  it('finds the nodes nothing else consumes', () => {
+    const graph = createGraph();
+    graph.nodes = [
+      { id: 'a', kind: 'x', arguments: {} },
+      { id: 'b', kind: 'x', arguments: { from: { $ref: 'nodes.a.outputs.value' } } },
+      { id: 'c', kind: 'x', arguments: {}, depends_on: ['b'] },
+    ];
+    expect(terminalNodes(graph).map((node) => node.id)).toEqual(['c']);
   });
 });

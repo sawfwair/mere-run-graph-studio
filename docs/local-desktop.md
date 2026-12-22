@@ -12,8 +12,8 @@ Graph Studio's Tauri app invokes the public `mere.run` CLI through its Rust host
 ## Set up the runtime
 
 1. Install the official `mere.run` package for your operating system from [Mere releases](https://mere.run/releases). In **Desktop settings**, select **Get mere.run** to open the same page.
-2. In **Desktop settings**, select **Find tools**. Studio searches standard command locations and, on macOS, `MereRun.app/Contents/Helpers/mere.run`.
-3. Choose a workspace and save the detected `mere.run` executable. Studio checks the version against its compatibility matrix and reads the public graph catalog. You can also choose a compatible executable or a `MereRun.app` bundle manually.
+2. Return to Graph Studio. If `mere.run` was missing, Studio looks for it again when its window regains focus. To search at any time, select **Find tools**. Studio searches standard command locations and, on macOS, `MereRun.app/Contents/Helpers/mere.run`.
+3. Choose a workspace and save the detected `mere.run` executable. Studio checks the version against its compatibility matrix and reads the public graph catalog. To choose a compatible executable or a `MereRun.app` bundle manually, expand **Tool locations**.
 4. In **Desktop settings**, select **Verify local execution**. Studio preflights and runs three connected, model-free nodes through the configured CLI. It checks the declared output artifact and shows the run directory.
 
 Install **Dataset Tools** from **Optional plugins** to open packaged templates, compile workflow programs, and import ComfyUI workflows. Graph Studio discovers the plugin through your configured mere.run executable. Leave the optional Workflow tools path blank to use that managed install.

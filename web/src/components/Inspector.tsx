@@ -1,9 +1,12 @@
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import {
+  BookmarkPlus,
   Braces,
   ChevronDown,
   ChevronRight,
+  CopyPlus,
   Cpu,
+  Frame,
   Image,
   Link2,
   LockKeyhole,
@@ -95,6 +98,7 @@ interface InspectorProps {
   onSidecarChange: (sidecar: EditorSidecar) => void;
   onSelectNodes: (ids: string[]) => void;
   onDeleteEditorItem: (id: string) => void;
+  selectionActions: Record<'duplicate' | 'group' | 'savePreset' | 'remove', () => void>;
 }
 
 interface ReferenceOption {
@@ -919,11 +923,25 @@ function EditorNoteInspector({ sidecar, noteName, note, itemId, onSidecarChange,
   );
 }
 
-function MultiSelectionInspector({ selectedNodeIds }: Pick<InspectorProps, 'selectedNodeIds'>) {
+function MultiSelectionInspector({ graph, catalog, selectedNodeIds, selectionActions, onSelectNodes }:
+  Pick<InspectorProps, 'graph' | 'catalog' | 'selectedNodeIds' | 'selectionActions' | 'onSelectNodes'>) {
+  const { duplicate, group, savePreset, remove } = selectionActions;
   return (
-    <section className="inspector-section">
-      <h3>{selectedNodeIds.length} selected nodes</h3>
-      {selectedNodeIds.map((nodeId) => <code className="member-row" key={nodeId}>{nodeId}</code>)}
+    <section className="selection-inspector" aria-label="Selected nodes">
+      <div className="selection-actions">
+        <button className="command-button" onClick={duplicate}><CopyPlus size={13} /> Duplicate</button>
+        <button className="command-button" onClick={group}><Frame size={13} /> Group</button>
+        <button className="command-button" onClick={savePreset}><BookmarkPlus size={13} /> Save as preset</button>
+        <button className="command-button danger" onClick={remove}><Trash2 size={13} /> Delete</button>
+      </div>
+      <div className="workflow-outline">
+        {graph.nodes.filter((node) => selectedNodeIds.includes(node.id)).map((node, index) => (
+          <button className="outline-step" key={node.id} onClick={() => onSelectNodes([node.id])} aria-label={`Select only ${node.id}`}>
+            <span className="outline-number">{index + 1}</span>
+            <span><strong>{catalogEntryFor(node, catalog)?.title ?? node.kind}</strong><small>{node.id}</small></span>
+          </button>
+        ))}
+      </div>
     </section>
   );
 }
@@ -1044,7 +1062,7 @@ function inspectorSubtitle(props: InspectorProps, node: WorkflowNode | undefined
 
 function InspectorContent({ props, node }: { props: InspectorProps; node: WorkflowNode | undefined }) {
   if (node) return <NodeInspector key={node.id} {...props} node={node} />;
-  if (props.selectedNodeIds.length > 1) return <MultiSelectionInspector selectedNodeIds={props.selectedNodeIds} />;
+  if (props.selectedNodeIds.length > 1) return <MultiSelectionInspector {...props} />;
   if (props.selectedInputName) return <InputInspector key={props.selectedInputName} {...props} name={props.selectedInputName} />;
   if (props.selectedOutputName) return <OutputInspector key={props.selectedOutputName} {...props} name={props.selectedOutputName} />;
   if (props.selectedEditorItemId) return <EditorItemInspector {...props} itemId={props.selectedEditorItemId} />;

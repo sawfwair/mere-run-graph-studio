@@ -1,0 +1,193 @@
+// Drives the editor the way a person would: start, edit, save, and reopen.
+import { resolve } from 'node:path';
+
+/**
+ * @param {import('playwright').Page} page
+ * @param {string} base
+ * @param {string} outDir
+ */
+export async function verifyEditing(page, base, outDir) {
+  const desktop = { width: 1600, height: 1000 };
+  const mobile = { width: 390, height: 844 };
+  const nodes = page.locator('.react-flow__node-workflow');
+  const button = (/** @type {string} */ name) => page.getByRole('button', { name, exact: true });
+  const tab = (/** @type {string} */ name) => page.getByRole('tab', { name, exact: true });
+  const node = (/** @type {string} */ id) => page.locator(`.react-flow__node[data-id="${id}"]`);
+  const header = (/** @type {string} */ id) => node(id).locator('.workflow-node-header');
+  const port = (/** @type {string} */ id, /** @type {string} */ name) => node(id).locator(`.react-flow__handle[data-handleid="${name}"]`);
+  const press = (/** @type {string} */ key) => page.keyboard.press(`ControlOrMeta+${key}`);
+  const shot = async (/** @type {string} */ name) => {
+    await page.waitForTimeout(300); // let menus and dialogs finish appearing
+    await page.screenshot({ path: resolve(outDir, `${name}.png`) });
+  };
+
+  async function open(/** @type {string} */ query, viewport = desktop) {
+    await page.setViewportSize(viewport);
+    await page.goto(`${base}/?${query}`, { waitUntil: 'networkidle' });
+  }
+  async function expectCount(/** @type {import('playwright').Locator} */ locator, /** @type {number} */ count, /** @type {string} */ what) {
+    if (count) await locator.nth(count - 1).waitFor();
+    else await locator.first().waitFor({ state: 'detached' });
+    if (await locator.count() !== count) throw Error(`${what}: expected ${count}, saw ${await locator.count()}`);
+  }
+  async function fileMenu(/** @type {string} */ item) {
+    await button('File').click();
+    await page.getByRole('menuitem', { name: item }).click();
+  }
+  async function dragWire(/** @type {import('playwright').Locator} */ from, /** @type {number} */ x, /** @type {number} */ y) {
+    await from.hover();
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 12 });
+    await page.mouse.up();
+  }
+
+  async function verifyStart() {
+    await open('empty=1&live=1');
+    await page.getByRole('radio', { name: 'Image', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Describe what to make' }).fill('A harbour at dawn');
+    await shot('start-screen');
+    await button('Generate').click();
+    await page.locator('.app-progress').waitFor();
+    await shot('app-running');
+    await page.getByText('just now').waitFor({ timeout: 12_000 });
+    await page.locator('.app-output img').waitFor();
+    await page.locator('.app-prompt textarea').fill('A harbour at dusk');
+    await page.getByText('From before your changes').waitFor();
+    await shot('app-result');
+    console.log('✓ a sentence on the start screen becomes a workflow, runs, and shows its result');
+  }
+
+  async function verifyAppForm() {
+    await open('live=failed');
+    await tab('App').click();
+    await button('Create form').click();
+    await page.locator('.app-prompt').nth(1).waitFor();
+    await shot('app-form');
+    await page.locator('.app-run').click();
+    await page.locator('.app-run-failed').waitFor({ timeout: 12_000 });
+    await page.locator('.app-run-failed .execution-failed').getByText('Generate video').waitFor();
+    await shot('app-failed');
+    console.log('✓ the App view offers a form and names the step that failed');
+  }
+
+  async function verifyClipboard() {
+    await open('live=1');
+    await header('render').click();
+    await press('c'); await press('v');
+    await expectCount(nodes, 3, 'Paste');
+    await press('d');
+    await expectCount(nodes, 4, 'Duplicate');
+    await press('a'); await press('x');
+    await expectCount(nodes, 0, 'Cut');
+    await press('z');
+    await expectCount(nodes, 4, 'Undo cut');
+    await press('z'); await press('z');
+    await expectCount(nodes, 2, 'Undo paste');
+    await press('a'); await press('c');
+    await fileMenu('New workflow');
+    await button('Don’t save').click();
+    await page.locator('.start-screen').waitFor();
+    await page.locator('.react-flow__pane').click({ position: { x: 20, y: 300 } });
+    await press('v');
+    await expectCount(nodes, 2, 'Paste into another workflow');
+    await expectCount(page.locator('.react-flow__edge'), 1, 'Pasted connections');
+    console.log('✓ copy, paste, duplicate, cut, and undo work within and between workflows');
+  }
+
+  async function verifyKeyboardMove() {
+    await open('live=1');
+    await header('render').click();
+    const place = () => node('render').evaluate((element) => element.style.transform);
+    const before = await place();
+    await node('render').focus();
+    for (let i = 0; i < 4; i += 1) await page.keyboard.press('ArrowRight');
+    await page.waitForFunction((was) => document.querySelector('.react-flow__node[data-id="render"]')?.getAttribute('style')?.includes(was) === false, before);
+    const moved = await place();
+    await tab('App').click(); await tab('Canvas').click();
+    if (await place() !== moved) throw Error('Arrow-key moves were lost when switching views');
+    await button('Undo').click();
+    await page.waitForFunction((was) => document.querySelector('.react-flow__node[data-id="render"]')?.getAttribute('style')?.includes(was), before);
+    console.log('✓ arrow-key moves are kept and undo as one step');
+  }
+
+  async function verifyWireDrop() {
+    await open('live=1');
+    await dragWire(port('render', 'image'), 900, 320);
+    const search = page.getByPlaceholder('Connect to…');
+    await search.waitFor();
+    if (!await page.locator('.palette-item').first().evaluate((item) => item.classList.contains('active'))) throw Error('The pointer changed the first suggestion');
+    await shot('wire-drop');
+    await search.fill('upscale');
+    await page.keyboard.press('Enter');
+    await expectCount(nodes, 3, 'Node added from a wire');
+    await expectCount(page.locator('.react-flow__edge'), 2, 'Connection added from a wire');
+    await page.waitForTimeout(350); // the view may slide to show the new node
+    await dragWire(port('render', 'prompt'), 120, 700);
+    await page.getByText('Ask for it each run').click();
+    await page.locator('.react-flow__node-graph-input').waitFor();
+    await header('clip').click({ button: 'right' });
+    await page.getByRole('menu', { name: 'Canvas' }).waitFor();
+    await shot('canvas-menu');
+    await page.getByRole('menuitem', { name: /^Duplicate/ }).click();
+    await expectCount(nodes, 4, 'Duplicate from the menu');
+    console.log('✓ a wire dropped on empty canvas adds what fits, and right-click opens a menu');
+  }
+
+  async function verifyFiles() {
+    await open('live=1');
+    await page.getByRole('button', { name: /^Rename workflow/ }).click();
+    await page.getByRole('textbox', { name: 'Workflow name' }).fill('Lamp campaign');
+    await page.keyboard.press('Enter');
+    await press('s');
+    const save = page.getByRole('dialog', { name: 'Save workflow' });
+    await save.getByText('workflows/lamp-campaign-2').waitFor(); // the plain name is taken
+    await save.getByRole('button', { name: 'Change' }).click();
+    await save.getByRole('textbox', { name: 'Location in your workspace' }).fill('workflows/lamp-campaign');
+    await save.getByRole('alert').waitFor();
+    await save.getByRole('button', { name: 'Replace', exact: true }).waitFor();
+    await shot('save-replace');
+    await save.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await press('s');
+    await save.getByRole('textbox', { name: 'Name' }).fill('Night shoot');
+    await shot('save-workflow');
+    await save.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Unsaved changes').waitFor({ state: 'detached' });
+    await press('o');
+    await page.getByRole('dialog', { name: 'Open workflow' }).getByText('Night shoot').waitFor();
+    await shot('open-workflow');
+    await page.getByRole('dialog', { name: 'Open workflow' }).getByText('Harbour loop').click();
+    await page.getByRole('button', { name: 'Rename workflow Harbour loop' }).waitFor();
+    await header('render').click();
+    await press('d');
+    await fileMenu('New workflow');
+    const guard = page.getByRole('dialog', { name: 'Save your changes?' });
+    await guard.waitFor();
+    await shot('unsaved-changes');
+    await guard.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expectCount(nodes, 3, 'Cancel keeps the workflow');
+    console.log('✓ saving avoids and warns about replacing, reopening works, and unsaved work is protected');
+  }
+
+  async function verifyMobile() {
+    for (const [name, query] of [['start-screen-mobile', 'empty=1&live=1'], ['file-menu-mobile', 'live=1'], ['help-mobile', 'live=1']]) {
+      await open(query, mobile);
+      if (name === 'file-menu-mobile') await button('File').click();
+      if (name === 'help-mobile') await page.keyboard.press('?');
+      if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw Error(`${name} overflows horizontally`);
+      for (const panel of await page.locator('.menu-list, .help-overlay').all()) {
+        const box = await panel.boundingBox();
+        if (!box || box.x < 0 || box.x + box.width > mobile.width) throw Error(`${name} runs off the screen`);
+      }
+      await shot(name);
+    }
+    console.log('✓ the start screen, File menu, and help fit a phone');
+  }
+
+  await verifyStart();
+  await verifyAppForm();
+  await verifyClipboard();
+  await verifyKeyboardMove();
+  await verifyWireDrop();
+  await verifyFiles();
+  await verifyMobile();
+}
