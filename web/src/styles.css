@@ -2692,7 +2692,7 @@ dialog.wide-dialog, dialog.app-sharing-dialog { width: min(660px, calc(100vw - 3
 .node-ordinal { display: grid; place-items: center; width: 23px; height: 23px; border: 1px solid #ffffff10; border-radius: 5px; color: #a4b1bb; }
 .node-heading small { margin-top: 3px; }
 .node-summary { padding-bottom: 12px; }
-.react-flow__controls { display: flex; flex-direction: row; bottom: 6px; left: 6px; border-radius: 8px !important; }
+.react-flow__controls { display: flex; flex-direction: row; border-radius: 8px !important; }
 .react-flow__controls-button { width: 32px !important; height: 32px !important; border-bottom: 0 !important; border-right: 1px solid var(--line) !important; }
 .react-flow__controls-button:last-child { border-right: 0 !important; }
 .inspector-heading { height: 82px; padding: 0 18px; gap: 10px; }

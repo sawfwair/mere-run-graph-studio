@@ -31,7 +31,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
+import { ReactFlowProvider, useReactFlowStoreApi } from '@xyflow/react';
 
 import type { AppVariation } from './components/AppResults';
 import { AppView } from './components/AppView';
@@ -447,7 +447,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   const [reveal, setReveal] = useState<{ ids: string[]; changed?: boolean } | null>(null);
   // Remounts the canvas so an opened document starts from its own saved view.
   const [documentRevision, setDocumentRevision] = useState(0);
-  const flowStore = useStoreApi();
+  const { viewportStore } = useReactFlowStoreApi();
   const { toasts, pushToast, dismissToast } = useToasts();
   const [jsonText, setJsonText] = useDraft(graph, prettyJson);
   const [inputsText, setInputsText] = useDraft(inputs, prettyJson);
@@ -729,7 +729,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
 
   /** The middle of what is on screen, in canvas coordinates. */
   const viewCentre = (): CanvasPosition | null => {
-    const { width, height, transform: [x, y, zoom] } = flowStore.getState();
+    const { width, height, transform: [x, y, zoom] } = viewportStore.getState();
     return view === 'canvas' && width ? { x: (width / 2 - x) / zoom, y: (height / 2 - y) / zoom } : null;
   };
 
