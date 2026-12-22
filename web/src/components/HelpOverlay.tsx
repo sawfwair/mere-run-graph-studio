@@ -13,6 +13,7 @@ interface ShortcutRow {
 
 const KEYBOARD_SHORTCUTS: ShortcutRow[] = [
   { keys: 'mod+k', label: 'Search actions, nodes, and templates' },
+  { keys: 'mod+j', label: 'Ask for a change, in the desktop app' },
   { keys: 'mod+enter', label: 'Run workflow' },
   { keys: 'mod+s', label: 'Save workflow' },
   { keys: 'shift+mod+s', label: 'Save as a new workflow' },

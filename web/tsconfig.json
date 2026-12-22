@@ -17,5 +17,5 @@
     "jsx": "react-jsx",
     "types": ["vitest/globals"]
   },
-  "include": ["src", "vite.config.ts", "vite.cloud.config.ts", "vitest.config.ts"]
+  "include": ["src", "engine", "vite.config.ts", "vite.cloud.config.ts", "vitest.config.ts", "vitest.engine.config.ts"]
 }

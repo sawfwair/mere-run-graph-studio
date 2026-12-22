@@ -1,4 +1,5 @@
 import { clone } from './graph';
+import { currentModelId, EMPTY_GUIDE, isInstalled, suitableModels, type ModelGuide } from './model-guide';
 import type { CatalogEntry, JsonObject, JsonValue, WorkflowGraph } from './types';
 
 // The graph contract stores a model ID string, while the editor offers the
@@ -12,12 +13,6 @@ export function modelFieldFor(entry: CatalogEntry | undefined): string | null {
   if (!entry) return null;
   const field = entry.inputs.find((candidate) => candidate.name === MODEL_FIELD && (candidate.type === 'string' || candidate.type === 'enum'));
   return field ? field.name : null;
-}
-
-function categoryPrefix(entry: CatalogEntry | undefined): string {
-  if (entry?.category === 'video') return 'video-';
-  if (entry?.category === 'image') return 'image-';
-  return '';
 }
 
 const isObject = (value: JsonValue | undefined): value is JsonObject =>
@@ -57,17 +52,17 @@ export function parseLocalModelInventory(document: JsonValue | undefined): strin
   )))];
 }
 
-/** Candidate models for a node: the value already set (so the picker reflects
- *  reality) plus installed models that match the node's media category. Nothing
- *  that is not installed is ever offered — deduped, ordered. */
-export function candidateModels(entry: CatalogEntry | undefined, current: JsonValue | undefined, installed: string[] = []): string[] {
-  const prefix = categoryPrefix(entry);
-  const matchesCategory = (id: string) => (prefix ? id.startsWith(prefix) : true);
-  const ordered: string[] = [];
-  const add = (id: string) => { if (id && !ordered.includes(id)) ordered.push(id); };
-  if (typeof current === 'string') add(current);
-  installed.filter(matchesCategory).forEach(add);
-  return ordered;
+/** What a node's model picker offers: the value already set, so the picker
+ *  reflects reality, then installed models that can run the node, best first. */
+export function candidateModels(
+  entry: CatalogEntry | undefined,
+  current: JsonValue | undefined,
+  installed: string[] = [],
+  guide: ModelGuide = EMPTY_GUIDE,
+): string[] {
+  const suitable = suitableModels(entry, installed, guide);
+  if (typeof current !== 'string' || !current) return suitable;
+  return [current, ...suitable.filter((id) => id !== currentModelId(guide, current) && id !== current)];
 }
 
 /** Constant model values referenced by nodes (wired $ref models are skipped). */
@@ -82,11 +77,10 @@ export function referencedModels(graph: WorkflowGraph): { nodeId: string; model:
 
 /** Referenced models absent from the installed set — the ones a portable graph
  *  brought that this target can't run. Deduped, in first-seen order. */
-export function missingModels(graph: WorkflowGraph, installed: string[]): string[] {
-  const have = new Set(installed);
+export function missingModels(graph: WorkflowGraph, installed: string[], guide: ModelGuide = EMPTY_GUIDE): string[] {
   const missing: string[] = [];
   for (const { model } of referencedModels(graph)) {
-    if (!have.has(model) && !missing.includes(model)) missing.push(model);
+    if (!isInstalled(guide, model, installed) && !missing.includes(model)) missing.push(model);
   }
   return missing;
 }

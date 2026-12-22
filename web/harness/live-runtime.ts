@@ -72,12 +72,16 @@ function videoNode(id: string, stage: number, fail: boolean, started: string, no
   return { id, state, started_at: stage >= 2 ? started : null, completed_at: stage >= 3 ? now : null,
     outputs: stage >= 3 && !fail ? [{ name: 'summary', value: 'Video render complete' }] : [] };
 }
+/** Like the engine's log, it only grows. */
 function liveEvents(first: string, second: string | undefined, stage: number, started: string, now: string): StudioRun['events'] {
-  if (stage === 1) return [{ sequence: 1, type: 'node_started', node_id: first, state: 'running', created_at: started },
-    { sequence: 2, type: 'node_progress', node_id: first, state: 'running', progress: { phase: 'generating', current: 7, total: 20, unit: 'steps' }, created_at: now }];
-  if (stage === 2 && second) return [{ sequence: 3, type: 'node_started', node_id: second, state: 'running', created_at: now },
-    { sequence: 4, type: 'node_progress', node_id: second, state: 'running', progress: { phase: 'encoding' }, created_at: now }];
-  return [];
+  const progress = (sequence: number, node_id: string, value: JsonObject, created_at: string) => ({ sequence, type: 'node_progress', node_id, state: 'running', progress: value, created_at });
+  if (stage < 1) return [];
+  const events: NonNullable<StudioRun['events']> = [{ sequence: 1, type: 'node_started', node_id: first, state: 'running', created_at: started },
+    ...[1, 4, 7].map((current) => progress(1 + current, first, { phase: 'denoising', current, total: 20, unit: 'steps' }, new Date(Date.parse(started) + current * 1500).toISOString()))];
+  if (stage >= 2) events.push(progress(9, first, { phase: 'denoising', current: 20, total: 20, unit: 'steps' }, now), { sequence: 10, type: 'node_finished', node_id: first, state: 'finished', created_at: now });
+  if (stage >= 2 && second) events.push({ sequence: 13, type: 'node_started', node_id: second, state: 'running', created_at: now },
+    progress(14, second, { phase: 'loadingTransformer' }, now));
+  return events;
 }
 
 function publishedImage(id: string, stage: number) {

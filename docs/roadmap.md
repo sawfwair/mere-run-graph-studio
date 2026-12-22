@@ -3,7 +3,10 @@
 ## Delivered authoring
 
 - a prompt-first start screen with goals from the live catalog, recent workflows,
-  and templates;
+  and templates, that runs only with an installed model or a reviewed download;
+- a gallery of finished examples that open as workflows built for this engine;
+- plain-language edits from a text model on the same computer, checked against
+  the catalog, previewed before they apply, and undone in one step;
 - save, save-as, open, rename, and unsaved-change protection across every path
   that replaces the open workflow;
 - connection drops that add a compatible node, a canvas context menu, a node

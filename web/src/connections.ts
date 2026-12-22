@@ -115,8 +115,9 @@ export function exposeArgument(
   nodeId: string,
   field: CatalogField,
   position: CanvasPoint,
+  label = field.name,
 ): { document: StudioDocument; name: string } {
-  const name = uniqueId(field.name.replaceAll('_', '-'), Object.keys(document.graph.inputs));
+  const name = uniqueId(label.replaceAll('_', '-'), Object.keys(document.graph.inputs));
   const current = document.graph.nodes.find((node) => node.id === nodeId)?.arguments[field.name];
   const value = current === undefined || isGraphReference(current) ? emptyFor(field) : current;
   const graph = connectGraphInput(

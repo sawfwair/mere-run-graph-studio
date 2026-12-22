@@ -31,6 +31,7 @@ pub struct StudioService {
     runs: Mutex<HashMap<String, StudioRun>>,
     processes: Mutex<HashMap<String, Arc<Mutex<Child>>>>,
     model_pulls: Mutex<HashMap<String, ModelPull>>,
+    asking: Mutex<Option<Arc<Mutex<Child>>>>,
 }
 
 include!("service_projects.rs");
@@ -38,6 +39,8 @@ include!("service_support.rs");
 include!("service_setup.rs");
 
 include!("service_tools.rs");
+
+include!("service_ask.rs");
 
 include!("service_runs.rs");
 
@@ -90,6 +93,73 @@ esac
             templates["document"]["result"]["templates"][0]["id"],
             "image-repair-composite"
         );
+    }
+
+    #[cfg(unix)]
+    fn service_with_runtime(directory: &Path, script: &str) -> Arc<StudioService> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let runtime = directory.join("mere.run");
+        fs::write(&runtime, script).expect("write runtime fixture");
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700))
+            .expect("launchable fixture");
+        let service = StudioService::new(directory.join("app")).expect("service");
+        service
+            .config
+            .write()
+            .expect("configuration")
+            .mere_run_command = Some(runtime);
+        Arc::new(service)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn asking_uses_an_installed_model_and_reports_why_it_could_not_answer() {
+        let directory = tempfile::tempdir().expect("temporary workspace");
+        let service = service_with_runtime(
+            directory.path(),
+            r#"#!/bin/sh
+case "$*" in
+  *"--model text-good --require-installed"*"--prompt Make it night") echo '{"changes":[]}' ;;
+  *) echo 'loading' >&2; echo 'model is not installed' >&2; exit 3 ;;
+esac
+"#,
+        );
+        let ask = |model: &str| {
+            service.ask(json!({ "model": model, "system": "Edit", "prompt": "Make it night" }))
+        };
+        assert_eq!(
+            ask("text-good").expect("answer")["reply"],
+            "{\"changes\":[]}\n"
+        );
+        let failure = ask("text-gone").expect_err("missing model").to_string();
+        assert!(failure.contains("model is not installed"), "{failure}");
+        assert_eq!(
+            service.cancel_ask().expect("nothing to stop")["cancelled"],
+            false
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_question_can_be_stopped_and_another_asked() {
+        let directory = tempfile::tempdir().expect("temporary workspace");
+        let service = service_with_runtime(directory.path(), "#!/bin/sh\nexec sleep 30\n");
+        let request = json!({ "model": "text-slow", "system": "Edit", "prompt": "Anything" });
+        let asking = {
+            let (service, request) = (Arc::clone(&service), request.clone());
+            thread::spawn(move || service.ask(request))
+        };
+        while service.asking.lock().expect("ask lock").is_none() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(service.ask(request).is_err());
+        assert_eq!(service.cancel_ask().expect("stopped")["cancelled"], true);
+        assert_eq!(
+            asking.join().expect("thread").expect("cancelled answer")["cancelled"],
+            true
+        );
+        assert!(service.asking.lock().expect("ask lock").is_none());
     }
 
     #[test]
@@ -358,5 +428,28 @@ esac
         assert!(validate_model_id("Image-Bad").is_err());
         assert!(validate_model_id("has space").is_err());
         assert!(validate_model_id("").is_err());
+    }
+
+    #[test]
+    fn frequent_progress_never_hides_a_change_of_state() {
+        let directory = tempfile::tempdir().expect("temporary run");
+        let path = directory.path().join("events.jsonl");
+        let mut lines = vec![json!({ "type": "node_finished", "node_id": "still", "sequence": 0 })];
+        lines.extend((1..=600).map(
+            |sequence| json!({ "type": "node_progress", "node_id": "clip", "sequence": sequence }),
+        ));
+        let mut content = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        // The engine may be halfway through writing the next line.
+        content.push_str("\n{\"type\":\"node_pro");
+        fs::write(&path, content).expect("write events");
+
+        let events = read_run_events(&path).expect("read events");
+        assert_eq!(events.len(), 1 + RECENT_PROGRESS_PER_NODE);
+        assert_eq!(events[0]["type"], "node_finished");
+        assert_eq!(events[RECENT_PROGRESS_PER_NODE]["sequence"], 600);
     }
 }

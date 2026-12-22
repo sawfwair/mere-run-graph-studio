@@ -1,5 +1,6 @@
 import { canonicalJson, sha256Canonical } from './cloud-contract';
 import { isGraphReference } from './graph';
+import { nextPace, progressFraction, secondsLeft, stepCount, type Pace, type StepCount } from './run-progress';
 import type { JsonObject, JsonValue, RunEvent, StudioRun, WorkflowGraph } from './types';
 
 export interface OutputContext { prompt?: string; model?: string; seed?: string }
@@ -14,7 +15,8 @@ export interface NodeExecutionState {
   state: string;
   phase?: string;
   fraction?: number;
-  detail?: string;
+  steps?: StepCount;
+  secondsLeft?: number;
   startedAt?: string;
   completedAt?: string;
 }
@@ -56,25 +58,17 @@ export async function captureRunSource(graph: WorkflowGraph, inputs: JsonObject)
     nodes: Object.fromEntries(graph.nodes.map((node) => [node.id, contextFor(node, graph, inputs)])) };
 }
 
-function numeric(value: JsonValue | undefined): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-function progressFraction(progress: JsonObject): number | undefined {
-  const current = numeric(progress.current);
-  const total = numeric(progress.total);
-  const ratio = numeric(progress.fraction) ?? (current !== undefined && total !== undefined && total > 0 ? current / total : undefined);
-  return ratio !== undefined && ratio >= 0 && ratio <= 1 ? ratio : undefined;
-}
-function progressDetail(progress: JsonObject): string | undefined {
-  const current = numeric(progress.current);
-  const total = numeric(progress.total);
-  return current !== undefined && total !== undefined ? `${current} / ${total} ${string(progress.unit) ?? ''}`.trim() : undefined;
-}
-function eventProgress(event: RunEvent): Pick<NodeExecutionState, 'phase' | 'fraction' | 'detail'> {
+interface TimedState extends NodeExecutionState { pace?: Pace }
+
+function eventProgress(event: RunEvent, previous: TimedState): Partial<TimedState> {
   const progress = jsonRecord(event.progress);
-  return { phase: string(progress.phase) ?? event.phase, fraction: progressFraction(progress), detail: progressDetail(progress) };
+  const phase = string(progress.phase) ?? event.phase;
+  const steps = stepCount(progress);
+  const at = Date.parse(string(event.created_at) ?? '');
+  const pace = nextPace(previous.pace, phase, steps, at);
+  return { phase, steps, pace, fraction: progressFraction(progress), secondsLeft: secondsLeft(pace, steps, at) };
 }
-function applyEvent(previous: NodeExecutionState, event: RunEvent): NodeExecutionState {
+function applyEvent(previous: TimedState, event: RunEvent): TimedState {
   const time = string(event.created_at);
   const next = { ...previous };
   if (event.type === 'node_started' || event.type === 'node_resumed') {
@@ -82,7 +76,7 @@ function applyEvent(previous: NodeExecutionState, event: RunEvent): NodeExecutio
   }
   if (event.state) next.state = event.state;
   if (event.type === 'node_preflight_started') next.state = 'preflighting';
-  if (event.type === 'node_progress') Object.assign(next, eventProgress(event));
+  if (event.type === 'node_progress') Object.assign(next, eventProgress(event, previous));
   if (event.type === 'node_finished') { next.completedAt = time; next.fraction = undefined; }
   return next;
 }

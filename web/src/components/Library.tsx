@@ -57,7 +57,8 @@ const categoryIcons = {
   video: Video,
   other: Sparkles,
 } satisfies Record<CategoryKey, typeof Box>;
-const categoryOrder: CategoryKey[] = ['values', 'text', 'image', 'video', 'audio', 'model', 'dataset', 'other'];
+// What people come to make first, then what supports it.
+const categoryOrder: CategoryKey[] = ['image', 'video', 'audio', 'text', 'values', 'model', 'dataset', 'other'];
 
 type LibraryTab = 'nodes' | 'inputs' | 'templates' | 'saved';
 

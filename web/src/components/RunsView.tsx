@@ -16,7 +16,8 @@ import {
 
 import type { JsonObject, RunArtifact, StudioRun } from '../types';
 import { runActive, runStateLabel } from '../canvas-execution';
-import { formatDuration, formatRelativeTime, runWorkflowName, targetLabel, textValue } from '../ui';
+import { timelineEvents, timelineLabel } from '../run-progress';
+import { formatDuration, formatRelativeTime, friendlyLabel, runWorkflowName, targetLabel, textValue } from '../ui';
 
 interface RunsViewProps {
   runs: StudioRun[];
@@ -28,10 +29,6 @@ interface RunsViewProps {
   onRetry: (id: string) => void;
   onResume: (id: string) => void;
   artifactBlob: (id: string, path: string, contentType?: string) => Promise<Blob>;
-}
-
-function eventLabel(event: NonNullable<StudioRun['events']>[number]): string {
-  return String(event.message ?? event.phase ?? event.state ?? '');
 }
 
 function formatBytes(value?: number): string {
@@ -197,7 +194,7 @@ function ArtifactsSection({ run, selectedNames, preview, onToggle, onPreview, on
 }
 
 function RunLowerGrid({ run }: { run: StudioRun }): ReactElement {
-  const events = run.events ?? [];
+  const events = timelineEvents(run.events ?? []);
   const history = run.history ?? [];
   return <div className="run-lower-grid">
     <section className="run-section">
@@ -205,7 +202,7 @@ function RunLowerGrid({ run }: { run: StudioRun }): ReactElement {
       <div className="event-list">
         {events.map((event, index) => (
           <div className="event-row" key={`${String(event.sequence ?? index)}-${String(event.type ?? '')}`}>
-            <span>#{String(event.sequence ?? index)}</span><strong>{String(event.type ?? '')}</strong><span>{eventLabel(event)}</span>
+            <span>#{String(event.sequence ?? index)}</span><strong>{friendlyLabel(event.type ?? '')}</strong><span>{timelineLabel(event)}</span>
           </div>
         ))}
         {!events.length ? <div className="empty-state">No events</div> : null}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { blankDocument, TEST_CATALOG, withNodes } from './fixtures.test-support';
+import { EMPTY_GUIDE, withSuggestedModels } from './model-guide';
 import { readinessIssues, runBlockers } from './readiness';
 import type { StudioDocument } from './types';
 
@@ -70,5 +71,14 @@ describe('readinessIssues', () => {
   it('leaves unset secrets to the runtime', () => {
     const document = setArgument(withNodes('image.publish'), 'publish', { image: 'photo.png' });
     expect(summary(document)).toEqual([]);
+  });
+
+  it('offers an installed model where the engine default may be missing', () => {
+    const document = setArgument(withNodes('image.generate'), 'generate', { prompt: 'a fox' });
+    const catalog = withSuggestedModels(TEST_CATALOG, ['image-small'], EMPTY_GUIDE, {});
+    expect(readinessIssues(document, catalog, ['image-small'])).toMatchObject([
+      { title: 'Choose a model for Generate image', nodeId: 'generate', fix: { field: 'model', value: 'image-small' } },
+    ]);
+    expect(readinessIssues(document, catalog, null)).toEqual([]);
   });
 });

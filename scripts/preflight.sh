@@ -12,6 +12,8 @@ pnpm lint
 pnpm web:check
 pnpm harness:check
 pnpm web:test
+# Skips itself where mere.run is not installed, such as on CI.
+pnpm engine:check
 pnpm cloud:check
 pnpm cloud:test
 pnpm harness:shoot

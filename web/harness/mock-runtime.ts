@@ -1,5 +1,6 @@
 import { nodeFixtureRun } from './node-fixture';
 import { CHOICE_CATALOG, CHOICE_PROJECT } from './choice-fixture';
+import { ENGINE_CAPABILITIES, ENGINE_NODES, INSTALLED_MODELS } from './engine-data';
 import { projectStore } from './project-store';
 import type { StudioRuntime } from '../src/runtime';
 import type { CatalogEntry, CommandDocument, ModelPull, StudioDocument } from '../src/types';
@@ -11,24 +12,21 @@ import type { CatalogEntry, CommandDocument, ModelPull, StudioDocument } from '.
 const ok = <T>(result: T | null, error = ''): CommandDocument<T> => ({ exit_code: error ? 1 : 0, result, stdout: '', stderr: error });
 const idle = (): ModelPull => ({ model: '', state: 'installed', percent: 100, received_bytes: null, total_bytes: null, detail: '', install_path: null, stderr: '', updated_at: '' });
 
-export const HARNESS_CATALOG: CatalogEntry[] = [
-  { kind: 'text.prompt', title: 'Prompt', category: 'text', inputs: [{ name: 'text', type: 'string', required: true }], outputs: [{ name: 'text', type: 'string' }], requirements: { network_access: false } },
-  { kind: 'image.generate', title: 'Generate image', category: 'image', inputs: [{ name: 'prompt', type: 'string', required: true }, { name: 'model', type: 'string' }, { name: 'seed', type: 'integer' }], outputs: [{ name: 'image', type: 'asset' }] },
-  { kind: 'image.upscale', title: 'Upscale image', category: 'image', inputs: [{ name: 'image', type: 'asset', required: true }], outputs: [{ name: 'image', type: 'asset' }] },
-  { kind: 'video.generate', title: 'Generate video', category: 'video', inputs: [{ name: 'prompt', type: 'string', required: true }, { name: 'image', type: 'asset', required: false }, { name: 'end_image', type: 'asset', required: false }, { name: 'model', type: 'string', required: false }], outputs: [{ name: 'video', type: 'asset' }], requirements: { network_access: true } },
-  { kind: 'audio.generate', title: 'Generate audio', category: 'audio', inputs: [{ name: 'prompt', type: 'string' }], outputs: [{ name: 'audio', type: 'asset' }] },
-  { kind: 'boolean.value', title: 'Boolean', category: 'values', inputs: [{ name: 'value', type: 'boolean', required: true }], outputs: [{ name: 'value', type: 'boolean' }] },
-  { kind: 'number.value', title: 'Number', category: 'values', inputs: [{ name: 'value', type: 'number', required: true }], outputs: [{ name: 'value', type: 'number' }] },
-  { kind: 'dataset.prepare', title: 'Prepare dataset', category: 'dataset', inputs: [{ name: 'source', type: 'asset' }], outputs: [{ name: 'dataset', type: 'json' }] },
+// One node from a plugin, so provider badges and picture-only inputs are covered.
+const PLUGIN_NODES: CatalogEntry[] = [
+  { kind: 'image.upscale', title: 'Upscale image', category: 'image', provider: { id: 'mere-image-compose' }, inputs: [{ name: 'image', type: 'asset', required: true }], outputs: [{ name: 'image', type: 'asset' }] },
 ];
+export const HARNESS_CATALOG: CatalogEntry[] = [...ENGINE_NODES, ...PLUGIN_NODES];
 
-export function createMockRuntime(example = false, templates = false, controls = false): StudioRuntime {
+export function createMockRuntime(example = false, templates = false, controls = false, local = false): StudioRuntime {
   const mock: StudioRuntime = {
-    executionScope: 'cloud' as const,
-    catalog: async () => ok({ nodes: [...HARNESS_CATALOG, ...(controls ? CHOICE_CATALOG : []), ...(example ? [{ kind: 'text.value', title: 'Text value', category: 'text', presentation: { style: 'material', primary_argument: 'value' }, inputs: [{ name: 'value', type: 'string', required: true, multiline: true }], outputs: [{ name: 'text', type: 'string' }] } satisfies CatalogEntry] : [])] }),
-    executors: async () => ok({ executors: [{ reference: 'relay:fleet', kind: 'relay', name: 'fleet', installed_model_ids: ['image-krea2-raw', 'video-ltx23-av-mlx'] }] }),
-    models: async () => ok({ installed_model_ids: ['image-krea2-raw', 'video-ltx23-av-mlx'] }),
-    probeExecutor: async () => ok({ installed_model_ids: ['image-krea2-raw', 'video-ltx23-av-mlx'] }),
+    executionScope: local ? 'local' as const : 'cloud' as const,
+    catalog: async () => ok({ nodes: [...HARNESS_CATALOG, ...(controls ? CHOICE_CATALOG.filter((entry) => !HARNESS_CATALOG.some((known) => known.kind === entry.kind)) : [])] }),
+    executors: async () => ok({ executors: local ? [] : [{ reference: 'relay:fleet', kind: 'relay', name: 'fleet', installed_model_ids: INSTALLED_MODELS }] }),
+    models: async () => ok({ inventory: { rows: INSTALLED_MODELS.map((id) => ({ id, status: 'installed', runtimeAvailable: true })) } }),
+    modelCapabilities: async () => ok(ENGINE_CAPABILITIES),
+    ...(local ? { ask: answerAsk, cancelAsk: async () => undefined } : {}),
+    probeExecutor: async () => ok({ installed_model_ids: INSTALLED_MODELS }),
     templates: async () => ({ available: templates, document: ok({ templates: templates ? [
       { id: 'product-hero', title: 'Product hero', description: 'Create a product image and video.', tags: ['image', 'video'] },
     ] : [] }) }),
@@ -37,7 +35,14 @@ export function createMockRuntime(example = false, templates = false, controls =
     inspectRun: async () => { if (example) return nodeFixtureRun(); throw new Error('harness: no runs'); },
     watchRun: async () => {},
     canInstallModels: () => true,
-    modelPreflight: async () => ok({ status: 'ok', result: { models: [] } }),
+    // The shape mere.run 1.0 returns for a model with terms: blocked until they are accepted.
+    modelPreflight: async (model) => ok({ status: 'blocked', summary: '0 model(s) selected for download, 1 blocker(s), 0 warning(s).',
+      diagnostics: [{ id: 'model_usage_terms_unacknowledged', severity: 'blocker', title: 'Third-party model terms require acceptance', message: 'Pass --accept-model-license.' }],
+      result: {
+        estimated_download_bytes: 0, model_store: { available_bytes: 41_000_000_000 },
+        models: [{ id: model, supported: true, installed: false, status: 'blocked_usage_terms', estimated_download_bytes: 0,
+          usage_terms: [{ component: 'model', license: 'CC BY-NC 4.0', license_url: 'https://github.com/SonyResearch/Woosh/blob/v1.0.0/LICENSE', summary: 'Woosh model weights are licensed CC BY-NC 4.0 for non-commercial use.' }] }],
+      } }),
     startModelPull: async () => idle(),
     inspectModelPull: async () => idle(),
     watchModelPull: async () => {},
@@ -94,3 +99,18 @@ export const HARNESS_PROJECT: StudioDocument = {
     nodes: { render: { x: 120, y: 120 }, clip: { x: 520, y: 260 } },
   },
 };
+
+/** A real reply from a local model to this request, plus one that never comes, for the waiting state. */
+async function answerAsk({ prompt }: { prompt: string }): Promise<{ cancelled: boolean; reply: string }> {
+  if (prompt.endsWith('wait')) return new Promise(() => undefined);
+  if (prompt.endsWith('pizza')) return { cancelled: false, reply: 'I can’t order a pizza. I only change media workflows.\n\nIf you’d like, I can add a new step.' };
+  if (prompt.endsWith('fail')) throw new Error('Error: Inference was not started because only 14.2 GB of disk space is available; at least 16 GB is reserved.');
+  return { cancelled: false, reply: JSON.stringify({
+    summary: 'I gave the picture a stormy mood and added sound to match.',
+    changes: [
+      { action: 'set', node: 'render', settings: { prompt: 'a red sports car on a rain-soaked road at night, heavy clouds, dramatic low light' } },
+      { action: 'add', node: 'score', kind: 'music.generate', settings: { prompt: 'Slow, brooding strings with distant thunder', duration: 30 } },
+      { action: 'set', node: 'render', settings: { sparkle: 11 } },
+    ],
+  }) };
+}

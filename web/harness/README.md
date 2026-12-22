@@ -24,6 +24,7 @@ State is driven by URL query params:
 | `?mode=pro`| start in Pro mode (default: Easy)             |
 | `?empty=1` | start with an empty graph (default: 2-node)   |
 | `?example=1` | show reusable values, workflow inputs and outputs, and a recorded result |
+| `?local=1` | run on this computer instead of a connected fleet, with a text model to ask |
 | `?live=1` | run a simulated timeline with progress and image outputs |
 | `?live=failed` | run a simulated timeline where the last step fails |
 | `?setup=1` | show Desktop settings with tools installed |
@@ -44,9 +45,34 @@ pnpm harness:shoot hero=mode=pro  # custom "name=query" shots
   progress, early outputs, failure retention, pinning, comparison, and cancellation. It also checks desktop, tablet,
   and mobile layouts. Browser errors and horizontal overflow fail the check.
 - `editing-checks.mjs` covers the start screen, App form, clipboard, keyboard
-  moves, connection drops, context menu, and file dialogs.
+  moves, connection drops, context menu, file dialogs, asking for a change, and
+  remixing an example.
+- `text-checks.mjs` measures every main screen and fails on text under 11px.
 - Groups of checks run side by side on separate pages with separate storage.
 - Uses installed Google Chrome with its sandbox enabled.
+
+## Check against the real engine
+
+The mock can only show what someone thought to put in it. This command builds
+the start screen's workflows and the gallery's examples, and has an installed
+`mere.run` check them:
+
+```bash
+pnpm engine:check                             # uses the installed mere.run
+MERE_RUN=/path/to/mere.run pnpm engine:check  # uses another build
+```
+
+It downloads nothing and generates nothing. Generation is slow, so it is asked for
+by name, and uses only installed models:
+
+| Variable | Effect |
+| --- | --- |
+| `MERE_STUDIO_GENERATE=image,speech` | Run these starters and follow their progress. |
+| `MERE_STUDIO_ASK=<text model>` | Ask that model for real changes. |
+| `MERE_STUDIO_GALLERY=teapot` and `MERE_STUDIO_GALLERY_OUT=<folder>` | Make these gallery results again. |
+
+The mock catalog and model list come from the same engine, in
+`contracts/fixtures/engine-1.0-*.json`.
 
 ## Extending
 

@@ -38,7 +38,9 @@ import {
 } from '../graph';
 import { decodeFieldType, parseJsonValue } from '../decode';
 import { useJsonDraft } from '../use-draft';
+import { isInstalled, modelTitle, type ModelGuide } from '../model-guide';
 import { candidateModels, modelFieldFor } from '../models';
+import { useModelGuide } from '../use-models';
 import { fieldChoices, numberPresets } from '../field-choices';
 import { FiniteSelect } from './FiniteSelect';
 import { FieldChoiceEditor } from './FieldChoiceEditor';
@@ -498,29 +500,31 @@ interface ArgumentValueProps {
   onUpdate: (name: string, value: JsonValue | undefined) => void;
 }
 
-function modelOptionLabel(model: string, installed: string[]): string {
-  return installed.includes(model) ? model : `${model} (not installed)`;
+function modelOptionLabel(model: string, installed: string[], guide: ModelGuide): string {
+  const title = modelTitle(guide, model);
+  return isInstalled(guide, model, installed) ? title : `${title} (not installed)`;
 }
 
 function ModelPlaceholder({ required, hasModels }: { required: boolean; hasModels: boolean }) {
   if (required && hasModels) return null;
-  return <option value="">{hasModels ? 'Default model' : 'No installed models'}</option>;
+  return <option value="">{hasModels ? 'Engine’s default model' : 'No installed models'}</option>;
 }
 
 function ModelAwareArgumentEditor(props: ArgumentValueProps & { entry: CatalogEntry | undefined; availableModels: string[]; node: WorkflowNode }) {
   const { entry, availableModels, field, value, argumentMode, onUpdate } = props;
+  const guide = useModelGuide();
   if (argumentMode === 'constant' && entry?.kind === 'choice.value' && field.name === 'selected') {
     return <ChoiceArgumentEditor {...props} />;
   }
   if (argumentMode !== 'constant' || field.name !== modelFieldFor(entry)) return <ArgumentValueEditor {...props} />;
-  const models = candidateModels(entry, value, availableModels);
+  const models = candidateModels(entry, value, availableModels, guide);
   const current = typeof value === 'string' ? value : '';
   return <>
     <select aria-label="Model" value={current} disabled={!models.length && !current}
       onChange={(event) => onUpdate(field.name, event.target.value || undefined)}>
       <ModelPlaceholder required={field.required ?? false} hasModels={models.length > 0} />
       {models.map((model) => <option key={model} value={model}>
-        {modelOptionLabel(model, availableModels)}
+        {modelOptionLabel(model, availableModels, guide)}
       </option>)}
     </select>
     {!models.length ? <small className="field-description">No {entry?.category ?? ''} models are installed on this target.</small> : null}

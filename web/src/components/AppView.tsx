@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState, type ReactElement } from 'react';
 import {
-  AlertTriangle,
   ArrowUpRight,
   ChevronDown,
   ChevronUp,
@@ -18,6 +17,9 @@ import {
   Sparkles,
 } from 'lucide-react';
 
+import { formatBytes } from '../model-install';
+import { currentModelId, modelTitle } from '../model-guide';
+import { useModelGuide } from '../use-models';
 import {
   appFields,
   appTagline,
@@ -106,19 +108,21 @@ function AppHeader({ title, tagline, fieldCount, showSettings, onToggleSettings,
 
 function MissingModelsBanner({ missingModels, modelRoute, canInstallModels, onInstallModel, onRunOnExecutor, onEditGraph }:
   Pick<AppViewProps, 'missingModels' | 'modelRoute' | 'canInstallModels' | 'onInstallModel' | 'onRunOnExecutor' | 'onEditGraph'>) {
+  const guide = useModelGuide();
   if (!missingModels.length) return null;
+  const names = missingModels.map((model) => modelTitle(guide, model));
+  const size = formatBytes(guide.profiles.get(currentModelId(guide, missingModels[0]))?.downloadBytes ?? null);
   return (
     <div className="app-missing" role="status">
-      <span className="app-missing-icon"><AlertTriangle size={15} /></span>
+      <span className="app-missing-icon"><Download size={15} /></span>
       <div className="app-missing-body">
-        <strong>{missingModels.length === 1 ? 'A model is missing from the selected executor' : `${missingModels.length} models are missing from the selected executor`}</strong>
-        <p title={missingModels.join(', ')}>{missingModels.join(', ')}</p>
-        <span className="app-missing-hint">Run anyway to let preflight decide, swap it on the canvas, or run where it’s installed.</span>
+        <strong>{names.length === 1 ? `This needs ${names[0]}` : `This needs ${names.length} more models`}</strong>
+        <p title={missingModels.join(', ')}>{names.length > 1 ? names.join(', ') : size ? `A ${size} download. It runs on this computer afterwards.` : 'It isn’t installed where this will run.'}</p>
       </div>
       <div className="app-missing-actions">
         {canInstallModels ? (
-          <button className="command-button" onClick={() => onInstallModel(missingModels[0])} title={`Install ${missingModels[0]}`}>
-            <Download size={12} /> Install {missingModels.length > 1 ? `${missingModels[0]} +${missingModels.length - 1}` : missingModels[0]}
+          <button className="command-button primary" onClick={() => onInstallModel(missingModels[0])} title={`Review and install ${missingModels[0]}`}>
+            <Download size={12} /> Get {names[0]}
           </button>
         ) : null}
         {modelRoute ? (
@@ -126,7 +130,7 @@ function MissingModelsBanner({ missingModels, modelRoute, canInstallModels, onIn
             Run on {modelRoute.executor} <ArrowUpRight size={12} />
           </button>
         ) : null}
-        <button className="command-button subtle" onClick={onEditGraph}>Swap on canvas</button>
+        <button className="command-button subtle" onClick={onEditGraph}>Choose another model</button>
       </div>
     </div>
   );

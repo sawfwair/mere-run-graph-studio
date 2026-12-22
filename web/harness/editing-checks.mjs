@@ -168,8 +168,65 @@ export async function verifyEditing(page, base, outDir) {
     console.log('✓ saving avoids and warns about replacing, reopening works, and unsaved work is protected');
   }
 
+  async function verifyAsk() {
+    const prompt = page.getByRole('textbox', { name: 'Prompt for render', exact: true });
+    const question = page.getByRole('textbox', { name: 'What would you like to change?' });
+    await open('local=1');
+    await prompt.fill('a red sports car, polished');
+    await page.keyboard.press('ControlOrMeta+j');
+    await question.fill('Make it moodier and add music');
+    await question.press('Enter');
+    await page.getByRole('list', { name: 'Suggested changes' }).waitFor();
+    if (await prompt.inputValue() !== 'a red sports car, polished') throw Error('Nothing may change before Apply');
+    await page.getByText('One suggestion didn’t fit').waitFor();
+    await shot('ask-proposal');
+    await button('Apply 2 changes').click();
+    await expectCount(nodes, 3, 'Applying adds the suggested step');
+    if (!(await prompt.inputValue()).includes('rain-soaked')) throw Error('Applying must rewrite the prompt');
+    await shot('ask-applied');
+    await page.getByRole('complementary', { name: 'Ask for a change' }).getByRole('button', { name: 'Undo' }).click();
+    await expectCount(nodes, 2, 'One undo takes the whole change back');
+    if (await prompt.inputValue() !== 'a red sports car, polished') throw Error('Undo must keep what was typed before asking');
+    await question.fill('Order me a pizza');
+    await question.press('Enter');
+    await page.getByText('I can’t order a pizza').waitFor();
+    if (await button('Apply change').count()) throw Error('An answer without changes has nothing to apply');
+    await button('Ask something else').click();
+    await question.fill('Please wait');
+    await question.press('Enter');
+    await button('Stop').click();
+    await question.waitFor();
+    await question.press('Escape');
+    if (await question.count()) throw Error('Escape must close the ask panel');
+    await open('');
+    if (await button('Ask for a change').count()) throw Error('Asking needs a text model on this computer');
+    console.log('✓ asking shows its changes first, applies them as one undo step, and can be stopped');
+  }
+
+  async function verifyGallery() {
+    await open('empty=1&local=1');
+    const gallery = page.getByRole('region', { name: 'Examples' });
+    await expectCount(gallery.getByRole('button'), 6, 'Every example the engine can run is offered');
+    const broken = await gallery.locator('img').evaluateAll(async (images) => {
+      const results = await Promise.all(images.map(async (image) => {
+        if (!(image instanceof HTMLImageElement)) return true;
+        return image.decode().then(() => false, () => true);
+      }));
+      return results.filter(Boolean).length;
+    });
+    if (broken) throw Error('Example pictures must load');
+    await gallery.getByRole('button', { name: /Paper boat/ }).click();
+    await page.getByRole('dialog', { name: 'Paper boat at dawn' }).getByText('Your models').waitFor();
+    await shot('gallery-example');
+    await button('Remix').click();
+    await expectCount(nodes, 2, 'Remixing builds the workflow behind the example');
+    await page.getByText('Ready to run').waitFor();
+    await shot('gallery-remix');
+    console.log('✓ examples show their results and remix into workflows that are ready to run');
+  }
+
   async function verifyMobile() {
-    for (const [name, query] of [['start-screen-mobile', 'empty=1&live=1'], ['file-menu-mobile', 'live=1'], ['help-mobile', 'live=1']]) {
+    for (const [name, query] of [['start-screen-mobile', 'empty=1&live=1&local=1'], ['file-menu-mobile', 'live=1'], ['help-mobile', 'live=1']]) {
       await open(query, mobile);
       if (name === 'file-menu-mobile') await button('File').click();
       if (name === 'help-mobile') await page.keyboard.press('?');
@@ -189,5 +246,7 @@ export async function verifyEditing(page, base, outDir) {
   await verifyKeyboardMove();
   await verifyWireDrop();
   await verifyFiles();
+  await verifyAsk();
+  await verifyGallery();
   await verifyMobile();
 }

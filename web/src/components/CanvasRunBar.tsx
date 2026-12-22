@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { AlertTriangle, CheckCircle2, Circle, Clock3, Loader2, Square, XCircle } from 'lucide-react';
 import { elapsedLabel, runActive, runStateLabel, type NodeExecutionState } from '../canvas-execution';
+import { phaseLabel, timeLeftLabel } from '../run-progress';
 import type { StudioRun } from '../types';
 
 export function ElapsedTime({ start, end, active }: { start?: string; end?: string; active: boolean }): ReactElement | null {
@@ -21,6 +22,22 @@ export function RunStateIcon({ state }: { state: string }): ReactElement {
   return state === 'running' ? <Loader2 size={13} className="spin" /> : <Circle size={11} />;
 }
 
+/** What a step is doing in plain words, with its count and the time left when known. */
+export function ProgressText({ execution }: { execution: NodeExecutionState }): ReactElement {
+  const { phase, steps, secondsLeft } = execution;
+  return <span className="progress-text">
+    <b>{phase ? phaseLabel(phase) : runStateLabel(execution.state)}</b>
+    {steps ? <span>{steps.current} of {steps.total}</span> : null}
+    {secondsLeft === undefined ? null : <span>{timeLeftLabel(secondsLeft)}</span>}
+  </span>;
+}
+
+/** A measured bar while steps are counted, and a moving one while they are not. */
+export function ProgressLine({ execution, label }: { execution: NodeExecutionState; label: string }): ReactElement | null {
+  if (execution.state !== 'running') return null;
+  return <progress className="progress-line" aria-label={label} max={1} value={execution.fraction} />;
+}
+
 export function NodeExecution({ execution }: { execution?: NodeExecutionState }): ReactElement | null {
   if (!execution) return null;
   const active = runActive(execution.state);
@@ -28,12 +45,8 @@ export function NodeExecution({ execution }: { execution?: NodeExecutionState })
     <div className="node-execution-heading"><span><RunStateIcon state={execution.state} />{runStateLabel(execution.state)}</span>
       <ElapsedTime start={execution.startedAt} end={execution.completedAt} active={active} />
     </div>
-    {active && execution.phase ? <div className="node-execution-phase">{execution.phase.replaceAll('_', ' ')}</div> : null}
-    {active && execution.fraction !== undefined ? <div className="node-progress-row">
-      <progress aria-label="Reported inference progress" max={1} value={execution.fraction} />
-      <span>{Math.round(execution.fraction * 100)}%</span>
-    </div> : null}
-    {active && execution.detail ? <small>{execution.detail}</small> : null}
+    {active && execution.phase ? <ProgressText execution={execution} /> : null}
+    {active ? <ProgressLine execution={execution} label="Step progress" /> : null}
   </section>;
 }
 

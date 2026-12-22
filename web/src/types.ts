@@ -37,6 +37,8 @@ export interface CatalogField {
   optional?: boolean;
   description?: string;
   default?: JsonValue;
+  /** Studio's own starting value where the engine declares none, such as an installed model. */
+  suggested?: JsonValue;
   values?: string[];
   minimum?: number;
   maximum?: number;

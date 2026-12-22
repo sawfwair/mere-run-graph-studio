@@ -1,7 +1,8 @@
 import { seedSweep } from './app-mode';
 import { addCatalogNode, createGraph, createSidecar } from './graph';
 import { connectSuggestion, exposeArgument, exposeResult } from './connections';
-import { categoryTitle, portTypeKey } from './ui';
+import { modelFieldFor } from './models';
+import { portTypeKey } from './ui';
 import type { CatalogEntry, CatalogField, StudioDocument } from './types';
 
 // The first question a new workflow asks is what to make, not which node to add.
@@ -10,10 +11,10 @@ import type { CatalogEntry, CatalogField, StudioDocument } from './types';
 // prompt input, one or two nodes, and a declared result. That is also exactly
 // what the App view needs, so a starter runs as a form with no further setup.
 
-type MediaCategory = 'image' | 'video' | 'audio';
+type MediaCategory = 'image' | 'video' | 'music' | 'speech' | 'sfx';
 
 export interface StarterGoal {
-  id: 'image' | 'video' | 'image-video' | 'audio';
+  id: MediaCategory | 'image-video';
   title: string;
   description: string;
   placeholder: string;
@@ -21,15 +22,20 @@ export interface StarterGoal {
   steps: CatalogEntry[];
 }
 
-const MEDIA: MediaCategory[] = ['image', 'video', 'audio'];
-const PLACEHOLDERS: Record<MediaCategory, string> = {
-  image: 'A red fox asleep in fresh snow, soft morning light',
-  video: 'A slow drift over a misty pine forest at sunrise',
-  audio: 'Calm lo-fi piano with rain in the background',
-};
+interface MediaGoal { category: MediaCategory; title: string; description: string; placeholder: string }
 
+const MEDIA: MediaGoal[] = [
+  { category: 'image', title: 'Image', description: 'Generate an image from a description', placeholder: 'A red fox asleep in fresh snow, soft morning light' },
+  { category: 'video', title: 'Video', description: 'Generate a video from a description', placeholder: 'A slow drift over a misty pine forest at sunrise' },
+  { category: 'music', title: 'Music', description: 'Generate music from a description', placeholder: 'Calm lo-fi piano with brushed drums, late at night' },
+  { category: 'speech', title: 'Speech', description: 'Read your words aloud', placeholder: 'Welcome aboard. The next ferry leaves in ten minutes.' },
+  { category: 'sfx', title: 'Sound effect', description: 'Generate a sound effect from a description', placeholder: 'Rain on a tin roof, thunder far away' },
+];
+
+/** What the person writes: a prompt, or for speech the words themselves. */
 const promptField = (entry: CatalogEntry): CatalogField | undefined =>
-  entry.inputs.find((field) => field.type === 'string' && field.name === 'prompt');
+  entry.inputs.find((field) => field.type === 'string' && field.name === 'prompt')
+  ?? entry.inputs.find((field) => field.type === 'string' && field.name === 'text' && field.required === true);
 const mediaOutput = (entry: CatalogEntry): CatalogField | undefined =>
   entry.outputs.find((field) => portTypeKey(field.type) === 'asset');
 const imageField = (entry: CatalogEntry): CatalogField | undefined =>
@@ -38,23 +44,17 @@ const imageField = (entry: CatalogEntry): CatalogField | undefined =>
 /** A node that turns a prompt into this kind of media with nothing else required. */
 function generatorFor(catalog: CatalogEntry[], category: MediaCategory): CatalogEntry | undefined {
   const candidates = catalog.filter((entry) => entry.category === category && promptField(entry) && mediaOutput(entry));
-  return candidates.find((entry) => entry.kind === `${category}.generate`) ?? candidates[0];
+  const standard = category === 'speech' ? 'speech.synthesize' : `${category}.generate`;
+  return candidates.find((entry) => entry.kind === standard) ?? candidates[0];
 }
 
 function needsImage(entry: CatalogEntry): boolean {
   return imageField(entry)?.required === true;
 }
 
-function mediaGoal(catalog: CatalogEntry[], category: MediaCategory): StarterGoal[] {
+function mediaGoal(catalog: CatalogEntry[], { category, ...copy }: MediaGoal): StarterGoal[] {
   const entry = generatorFor(catalog, category);
-  if (!entry || needsImage(entry)) return [];
-  return [{
-    id: category,
-    title: categoryTitle(category),
-    description: `Generate ${category === 'image' ? 'an image' : category === 'video' ? 'a video' : 'audio'} from a description`,
-    placeholder: PLACEHOLDERS[category],
-    steps: [entry],
-  }];
+  return entry && !needsImage(entry) ? [{ id: category, ...copy, steps: [entry] }] : [];
 }
 
 function chainedGoal(catalog: CatalogEntry[]): StarterGoal[] {
@@ -71,7 +71,8 @@ function chainedGoal(catalog: CatalogEntry[]): StarterGoal[] {
 }
 
 export function starterGoals(catalog: CatalogEntry[]): StarterGoal[] {
-  return [...MEDIA.flatMap((category) => mediaGoal(catalog, category)), ...chainedGoal(catalog)];
+  const [image = [], video = [], ...sound] = MEDIA.map((goal) => mediaGoal(catalog, goal));
+  return [...image, ...video, ...chainedGoal(catalog), ...sound.flat()];
 }
 
 /** A short workflow name taken from the start of the prompt. */
@@ -100,14 +101,24 @@ function addStep(document: StudioDocument, entry: CatalogEntry, index: number, p
   };
 }
 
-function withPrompt(document: StudioDocument, nodeId: string, field: CatalogField, prompt: string): StudioDocument {
-  if (document.graph.inputs.prompt) {
+interface Written { document: StudioDocument; input: string | null }
+
+/** Connects a step to the description, which the first step turns into a workflow input. */
+function withPrompt({ document, input }: Written, nodeId: string, field: CatalogField, prompt: string): Written {
+  if (input) {
     const nodes = document.graph.nodes.map((node) => (node.id === nodeId
-      ? { ...node, arguments: { ...node.arguments, [field.name]: { $ref: 'inputs.prompt' } } } : node));
-    return { ...document, graph: { ...document.graph, nodes } };
+      ? { ...node, arguments: { ...node.arguments, [field.name]: { $ref: `inputs.${input}` } } } : node));
+    return { document: { ...document, graph: { ...document.graph, nodes } }, input };
   }
   const exposed = exposeArgument(document, nodeId, { ...field, required: true }, { x: LEFT, y: TOP });
-  return { ...exposed.document, inputs: { ...exposed.document.inputs, [exposed.name]: prompt } };
+  return { document: { ...exposed.document, inputs: { ...exposed.document.inputs, [exposed.name]: prompt } }, input: exposed.name };
+}
+
+function withModel(document: StudioDocument, nodeId: string, entry: CatalogEntry, model: string | undefined): StudioDocument {
+  const field = modelFieldFor(entry);
+  if (!field || !model) return document;
+  const nodes = document.graph.nodes.map((node) => (node.id === nodeId ? { ...node, arguments: { ...node.arguments, [field]: model } } : node));
+  return { ...document, graph: { ...document.graph, nodes } };
 }
 
 // A seed input is what makes one-click variations possible. It starts random, so
@@ -120,22 +131,47 @@ function withSeed(document: StudioDocument, nodeId: string, entry: CatalogEntry,
   return { ...exposed.document, inputs: { ...exposed.document.inputs, [exposed.name]: seed } };
 }
 
+// A whole song can take half an hour to write. A first try should not.
+const FIRST_LENGTHS: Record<string, number> = { 'music.generate': 30 };
+
+/** Sets a short length that the form shows, so making it longer is one change. */
+function withLength(document: StudioDocument, nodeId: string, entry: CatalogEntry): StudioDocument {
+  const seconds = FIRST_LENGTHS[entry.kind];
+  const field = entry.inputs.find((candidate) => candidate.name === 'duration' && candidate.type === 'number');
+  if (!field || seconds === undefined) return document;
+  const exposed = exposeArgument(document, nodeId, field, { x: LEFT, y: TOP + 352 });
+  const definition = { ...exposed.document.graph.inputs[exposed.name], description: 'Seconds. Longer pieces take longer to make.' };
+  return {
+    ...exposed.document,
+    graph: { ...exposed.document.graph, inputs: { ...exposed.document.graph.inputs, [exposed.name]: definition } },
+    inputs: { ...exposed.document.inputs, [exposed.name]: seconds },
+  };
+}
+
 function blankDocument(name: string): StudioDocument {
   return { graph: { ...createGraph(), name }, inputs: {}, sidecar: createSidecar() };
 }
 
+export interface StarterOptions {
+  /** Models to use instead of the suggested ones, by node kind. */
+  models?: Readonly<Record<string, string>>;
+  random?: () => number;
+}
+
 /** A complete, runnable document for a goal, laid out left to right. */
-export function buildStarter(goal: StarterGoal, prompt: string, random: () => number = Math.random): StudioDocument {
-  let document = blankDocument(titleFromPrompt(prompt, `New ${goal.title.toLowerCase()}`));
+export function buildStarter(goal: StarterGoal, prompt: string, { models = {}, random = Math.random }: StarterOptions = {}): StudioDocument {
+  let written: Written = { document: blankDocument(titleFromPrompt(prompt, `New ${goal.title.toLowerCase()}`)), input: null };
   let previous: { id: string; entry: CatalogEntry } | null = null;
   for (const [index, entry] of goal.steps.entries()) {
-    const step = addStep(document, entry, index, previous);
+    const step = addStep(written.document, entry, index, previous);
     const field = promptField(entry);
-    document = field ? withPrompt(step.document, step.nodeId, field, prompt.trim()) : step.document;
-    if (index === 0) document = withSeed(document, step.nodeId, entry, random);
+    written = { ...written, document: withModel(step.document, step.nodeId, entry, models[entry.kind]) };
+    if (field) written = withPrompt(written, step.nodeId, field, prompt.trim());
+    written = { ...written, document: withLength(written.document, step.nodeId, entry) };
+    if (index === 0) written = { ...written, document: withSeed(written.document, step.nodeId, entry, random) };
     previous = { id: step.nodeId, entry };
   }
-  return withResults(document, goal);
+  return withResults(written.document, goal);
 }
 
 function withResults(document: StudioDocument, goal: StarterGoal): StudioDocument {

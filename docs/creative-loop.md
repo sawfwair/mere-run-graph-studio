@@ -3,6 +3,32 @@
 This guide is for creators who refine media across several runs in Graph Studio.
 Studio reads node contracts from your executor and keeps execution in `mere.run`.
 
+## Start from an example
+
+The start screen shows results made with Studio on one Mac. Select one to see the
+result, the prompt behind it, how long it took, and the models it needs here.
+Select **Remix** to open its workflow as a new, unsaved document.
+
+An example appears only when your engine offers every node it uses. Studio opens
+it with models that are installed on your computer, so your result can differ
+from the one shown.
+
+## Ask for a change
+
+Asking needs Desktop Studio and an installed text model.
+
+1. Select **Ask**, or press **Command+J** (**Ctrl+J** on Windows and Linux).
+2. Say what you want in your own words, such as "make it moodier and add music."
+3. Review the suggested changes. The workflow hasn't changed yet.
+4. Select **Apply**. To take the whole change back, select **Undo** once.
+
+The text model runs on your computer through `mere.run`. Studio sends it the
+workflow's nodes, settings, and prompts. It never sends secret references or file
+paths. Studio checks every suggestion against the node catalog and lists the ones
+that don't fit instead of applying them.
+
+To choose the model that answers, use the model menu at the bottom of the panel.
+
 ## Reuse a result
 
 On a completed node output, select **Use as input**. Studio saves the result to
