@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactElement } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
-  applyNodeChanges,
   Background,
   BackgroundVariant,
   Controls,
@@ -10,7 +9,7 @@ import {
   ReactFlow,
   SelectionMode,
   useReactFlow,
-  useStoreApi,
+  useReactFlowStoreApi,
   useUpdateNodeInternals,
   type Connection,
   type InternalNode,
@@ -481,13 +480,13 @@ function lostHandleBounds(node: InternalNode): boolean {
  * (graph inputs and outputs) would otherwise keep its edges hidden for good.
  */
 function useRemeasureLostHandles(): void {
-  const store = useStoreApi();
+  const { nodesStore } = useReactFlowStoreApi();
   const updateNodeInternals = useUpdateNodeInternals();
   useEffect(() => {
     let frame = 0;
     const check = () => {
       if (frame) return;
-      const lost = [...store.getState().nodeLookup.values()].filter(lostHandleBounds).map((node) => node.id);
+      const lost = [...nodesStore.getState().nodeLookup.values()].filter(lostHandleBounds).map((node) => node.id);
       if (!lost.length) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
@@ -495,12 +494,12 @@ function useRemeasureLostHandles(): void {
       });
     };
     check();
-    const unsubscribe = store.subscribe(check);
+    const unsubscribe = nodesStore.subscribe(check);
     return () => {
       unsubscribe();
       cancelAnimationFrame(frame);
     };
-  }, [store, updateNodeInternals]);
+  }, [nodesStore, updateNodeInternals]);
 }
 
 export function GraphCanvas({
@@ -698,7 +697,7 @@ export function GraphCanvas({
 
   // React Flow is a controlled flow: it will not apply live drag or selection to
   // the `nodes` prop without an onNodesChange handler. We keep a local copy that
-  // applyNodeChanges mutates during interaction (so nodes follow the cursor and
+  // takes React Flow's changes during interaction (so nodes follow the cursor and
   // select on click), and resync it whenever the derived nodes change. Drags are
   // persisted to the sidecar on drag-stop, and arrow-key moves as they happen.
   const [nodes, setNodes] = useState<StudioFlowNode[]>(derivedNodes);
@@ -710,10 +709,10 @@ export function GraphCanvas({
   const dragging = useRef(false);
   const onNodesChange = useCallback<OnNodesChange<StudioFlowNode>>(
     (changes) => {
-      setNodes((current) => applyNodeChanges(changes, current));
+      setNodes((current) => changes.applyTo(current));
       // A settled position outside a drag comes from the arrow keys.
-      const nudged = changes.flatMap((change) => (
-        change.type === 'position' && change.dragging === false && change.position && !dragging.current
+      const nudged = changes.getByType('position').flatMap((change) => (
+        change.dragging === false && change.position && !dragging.current
           ? [{ id: change.id, position: change.position }] : []
       ));
       if (nudged.length) onNudgeElements(nudged);
@@ -949,7 +948,7 @@ export function GraphCanvas({
       fitView={opening.fit}
       minZoom={0.25}
       maxZoom={1.8}
-      fitViewOptions={{ padding: 0.2, maxZoom: 1.1 }}
+      fitViewOptions={{ padding: '8.334%', maxZoom: 1.1 }}
       snapToGrid
       snapGrid={[16, 16]}
       deleteKeyCode={['Backspace', 'Delete']}
@@ -984,7 +983,7 @@ export function GraphCanvas({
         }
       }}
       onDrop={dropNode}
-      colorMode="dark"
+      forceColorMode="dark"
     >
       <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color="var(--canvas-dot)" />
       <Controls position="bottom-left" orientation="horizontal" showInteractive={false} />

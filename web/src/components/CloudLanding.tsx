@@ -230,7 +230,7 @@ function ShowcaseCanvas() {
           nodeTypes={nodeTypes}
           onNodesChange={onNodesChange}
           fitView
-          fitViewOptions={{ padding: 0.1 }}
+          fitViewOptions={{ padding: '4.546%' }}
           minZoom={0.1}
           maxZoom={1.2}
           nodesConnectable={false}
@@ -241,7 +241,7 @@ function ShowcaseCanvas() {
           panOnScroll={false}
           preventScrolling={false}
           deleteKeyCode={null}
-          colorMode="dark"
+          forceColorMode="dark"
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color="var(--canvas-dot)" />
         </ReactFlow>
