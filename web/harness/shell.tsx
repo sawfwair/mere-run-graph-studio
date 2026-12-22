@@ -12,6 +12,7 @@ import { DesktopSetup } from '../src/components/DesktopSetup';
 import { DesktopTools } from '../src/components/DesktopTools';
 import type { DesktopStatus, NativeRuntime } from '../src/runtime';
 import { createMockRuntime, HARNESS_PROJECT } from './mock-runtime';
+import { startTheme } from '../src/theme';
 import '../src/styles.css';
 
 // Entry point for the visual harness. State is driven by URL query params so the
@@ -19,11 +20,14 @@ import '../src/styles.css';
 //   ?left=1        collapse the library rail
 //   ?right=1       collapse the inspector rail
 //   ?mode=pro      start in Pro mode (default: easy)
+//   ?theme=dark    dark colors, or `system` (default: light)
 //   ?empty=1       start with an empty graph (default: a 2-node / 1-link graph)
 
 const params = new URLSearchParams(window.location.search);
 const set = (key: string, value: string) => { try { window.localStorage.setItem(key, value); } catch { /* private mode */ } };
 
+set('mere-studio-theme', params.get('theme') ?? 'light');
+startTheme();
 set('mere-studio-mode', params.get('mode') === 'pro' ? 'pro' : 'easy');
 set('mere-studio-left-collapsed', params.get('left') === '1' ? '1' : '0');
 set('mere-studio-right-collapsed', params.get('right') === '1' ? '1' : '0');

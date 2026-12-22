@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { verifyEditing } from './editing-checks.mjs';
-import { verifyTextSizes } from './text-checks.mjs';
+import { verifyAppearance, verifyText } from './text-checks.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const outDir = process.env.HARNESS_OUT ?? resolve(here, 'shots');
@@ -582,7 +582,7 @@ async function captureStates() {
   await captureLanding(page);
 }
 
-await Promise.all([verifyWorkspace(), verifyEditing(await newPage(), base, outDir), captureStates(), verifyTextSizes(browser, base)]);
+await Promise.all([verifyWorkspace(), verifyEditing(await newPage(), base, outDir), captureStates(), verifyText(browser, base), verifyAppearance(browser, base)]);
 
 if (browserErrors.length) throw new Error(`Browser errors:\n${browserErrors.join('\n')}`);
 

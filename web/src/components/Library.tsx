@@ -195,7 +195,6 @@ export function Library({
 
   return (
     <aside className="library-panel" aria-label="Library">
-      <div className="library-intro"><span className="workspace-eyebrow">Workflow components</span><h2>Node library</h2><p>Add nodes to build your workflow.</p></div>
       <div className="panel-tabs" role="tablist">
         {tabs.map((item) => (
           <button

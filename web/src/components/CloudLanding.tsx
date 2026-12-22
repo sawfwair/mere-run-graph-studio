@@ -32,6 +32,7 @@ import {
 import '@xyflow/react/dist/style.css';
 
 import { WorkflowNode, type WorkflowFlowNode } from './WorkflowNode';
+import { useAppearance } from '../theme';
 import type { StudioMode } from '../ui';
 import type { CatalogEntry, JsonValue } from '../types';
 
@@ -159,6 +160,7 @@ const nodeTypes = { workflow: WorkflowNode };
 
 function ShowcaseCanvas() {
   const [mode, setMode] = useState<StudioMode>('easy');
+  const appearance = useAppearance();
   const [nodes, setNodes, onNodesChange] = useNodesState<WorkflowFlowNode>([]);
 
   const buildNodes = useCallback((currentMode: StudioMode) => {
@@ -241,7 +243,7 @@ function ShowcaseCanvas() {
           panOnScroll={false}
           preventScrolling={false}
           deleteKeyCode={null}
-          forceColorMode="dark"
+          forceColorMode={appearance}
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color="var(--canvas-dot)" />
         </ReactFlow>
@@ -318,7 +320,7 @@ export function CloudLanding(): ReactElement {
   return (
     <main className="cloud-site">
       <nav className="cloud-nav">
-        <a className="cloud-brand" href="/"><span className="cloud-brand-mark"><img src="/brand/mark.svg" alt="" /></span><strong>mere.run</strong><span>Graph Studio</span></a>
+        <a className="cloud-brand" href="/"><span className="wordmark" role="img" aria-label="mere.run">mere<span>.</span></span><strong>Graph Studio</strong></a>
         <div className="cloud-nav-actions">
           <a className="cloud-link" href="https://docs.mere.run/workflows">Documentation</a>
           <a className="cloud-button quiet" href="https://docs.mere.run/graph/studio#desktop-studio"><Download size={15} /> Desktop app</a>
@@ -327,7 +329,6 @@ export function CloudLanding(): ReactElement {
       </nav>
 
       <section className="cloud-hero">
-        <div className="cloud-eyebrow"><span /> Graph Studio</div>
         <h1>Build AI workflows <em>on your machines</em></h1>
         <p>
           Connect image, video, audio, and text nodes to create mere.run workflows.

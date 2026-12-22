@@ -4,6 +4,15 @@ Notable changes to Mere Graph Studio, newest first.
 
 ## 0.4.0 - Unreleased
 
+### New look
+
+- Graph Studio now shares its colors and type with `mere.run` and its docs, in
+  light and dark. It matches your system; to choose one, select **Appearance**
+  in the status bar.
+- The three header rows are now two, and panels meet the window edges, so the
+  canvas has more room.
+- Notices no longer cover the run controls or the side panels.
+
 ### Start here
 
 - New workflows open on a start screen. Say what you want to make, and Studio
@@ -48,4 +57,5 @@ Notable changes to Mere Graph Studio, newest first.
 - Steps moved with the arrow keys stay where you put them.
 - Renaming a workflow input no longer changes other inputs whose names start the
   same way.
-- Text is at least 11 pixels tall on every main screen.
+- Text is at least 11 pixels tall on every main screen, and dark enough to read
+  in both appearances.

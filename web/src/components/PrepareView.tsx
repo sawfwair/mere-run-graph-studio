@@ -41,7 +41,7 @@ function summary(document: CommandDocument<JsonValue>): string {
 function ReadinessBand({ document, diagnostics }: { document: CommandDocument<JsonValue> | null; diagnostics: JsonObject[] }) {
   return (
     <section className="prepare-band">
-      <div className={`readiness-mark ${document && summary(document) === 'Ready' ? 'ready' : 'blocked'}`}><ShieldCheck size={20} /><span><strong>{document ? summary(document) : 'Not checked'}</strong><small>Selected executor</small></span></div>
+      <div className={`readiness-mark ${document ? summary(document).toLowerCase() : ''}`}><ShieldCheck size={20} /><span><strong>{document ? summary(document) : 'Not checked'}</strong><small>Selected executor</small></span></div>
       <div className="diagnostic-summary">
         {diagnostics.map((item, index) => <div key={index}><span className={`severity-dot ${textValue(item.severity, 'info')}`} /><span><strong>{textValue(item.title, 'Diagnostic')}</strong><small>{textValue(item.message)}</small></span></div>)}
         {!diagnostics.length ? <div className="empty-state">{document ? 'No diagnostics returned.' : <>To check workflow requirements, select <strong>Preflight</strong> in the toolbar.</>}</div> : null}

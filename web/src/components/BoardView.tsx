@@ -47,7 +47,7 @@ export function BoardView({ items, artifactBlob, onRemove, onUse }: {
   const toggle = (id: string) => setSelected((current) => current.includes(id)
     ? current.filter((value) => value !== id) : [...current.slice(-1), id]);
   return <section className="board-view" aria-label="Comparison board">
-    <header className="board-heading"><div><span className="workspace-eyebrow">Creative review</span><h2>Comparison board</h2>
+    <header className="board-heading"><div><h2>Comparison board</h2>
       <p>Save completed node outputs, then select two to compare their media and run settings.</p></div>
       {active.length === 2 ? <button className="command-button" onClick={() => setSelected([])}>Show all</button> : null}</header>
     {items.length ? <div className={`board-grid ${active.length === 2 ? 'comparing' : ''}`}>
