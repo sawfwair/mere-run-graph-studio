@@ -108,7 +108,9 @@ small { font-size: max(var(--text-xs), 0.85em); }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* Not a tiny duration: that would give every element a transition, and
+       inherited colors would then change one level of nesting at a time. */
+    transition: none !important;
   }
 }
 
@@ -2345,7 +2347,7 @@ button.readiness:hover { border-color: var(--cat-text); background: var(--raised
 .start-list strong { overflow: hidden; font-size: var(--text-md); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .start-list small { overflow: hidden; color: var(--soft); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
 
-.canvas-view:has(> .start-screen) :is(.react-flow__controls, .react-flow__attribution) { display: none; }
+.canvas-view:has(> .start-screen) .react-flow__controls { display: none; }
 .canvas-view:has(> .start-screen) .canvas-context { display: none; }
 
 .mode-easy .order-handle { opacity: 0; transition: opacity 120ms ease; }

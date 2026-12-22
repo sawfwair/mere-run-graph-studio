@@ -61,6 +61,12 @@ function smallText(smallest) {
   return [...found].map(([where, text]) => `${where} “${text}”`);
 }
 
+/** Waits out anything that is still moving or fading, however slow the machine is. */
+async function settled() {
+  const ending = document.getAnimations().filter((animation) => animation.playState === 'running' && Number.isFinite(animation.effect?.getComputedTiming().endTime));
+  await Promise.allSettled(ending.map((animation) => animation.finished));
+}
+
 /** Text that is too faint against what is painted behind it, by the WCAG ratios. */
 function faintText() {
   /** @typedef {{ rgb: number[], alpha: number }} Paint */
@@ -116,27 +122,37 @@ function faintText() {
   return [...found].map(([where, text]) => `${where} “${text}”`);
 }
 
+/** @type {(browser: import('playwright').Browser, base: string, screen: Screen) => Promise<string[]>} */
+async function hardToRead(browser, base, [name, query, viewport, open]) {
+  const page = await browser.newPage({ viewport, reducedMotion: 'reduce' });
+  try {
+    await page.goto(`${base}/?${query}`, { waitUntil: 'networkidle' });
+    if (open) await open(page);
+    await page.evaluate(settled);
+    const small = await page.evaluate(smallText, SMALLEST);
+    const light = await page.evaluate(faintText);
+    await page.evaluate(() => { document.documentElement.classList.add('dark'); });
+    await page.evaluate(settled);
+    const dark = await page.evaluate(faintText);
+    return [...small, ...light.map((problem) => `light, ${problem}`), ...dark.map((problem) => `dark, ${problem}`)].map((problem) => `${name}: ${problem}`);
+  } finally {
+    await page.close();
+  }
+}
+
 /**
  * @param {import('playwright').Browser} browser
  * @param {string} base
  */
 export async function verifyText(browser, base) {
-  const problems = await Promise.all(SCREENS.map(async ([name, query, viewport, open]) => {
-    const page = await browser.newPage({ viewport, reducedMotion: 'reduce' });
-    try {
-      await page.goto(`${base}/?${query}`, { waitUntil: 'networkidle' });
-      if (open) await open(page);
-      const small = await page.evaluate(smallText, SMALLEST);
-      const light = await page.evaluate(faintText);
-      await page.evaluate(() => { document.documentElement.classList.add('dark'); });
-      await page.waitForTimeout(200);
-      const dark = await page.evaluate(faintText);
-      return [...small, ...light.map((problem) => `light, ${problem}`), ...dark.map((problem) => `dark, ${problem}`)].map((problem) => `${name}: ${problem}`);
-    } finally {
-      await page.close();
-    }
+  // A few pages at a time, because other checks run beside this one.
+  const waiting = SCREENS.values();
+  /** @type {string[]} */
+  const problems = [];
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    for (const screen of waiting) problems.push(...await hardToRead(browser, base, screen));
   }));
-  if (problems.flat().length) throw new Error(`Text that is hard to read (under ${SMALLEST}px, or under 4.5 to 1 contrast):\n${problems.flat().join('\n')}`);
+  if (problems.length) throw new Error(`Text that is hard to read (under ${SMALLEST}px, or under 4.5 to 1 contrast):\n${problems.join('\n')}`);
   console.log(`✓ no text under ${SMALLEST}px or 4.5 to 1 contrast on ${SCREENS.length} screens, light and dark`);
 }
 
