@@ -24,7 +24,16 @@ The Tauri command also emits Android and iOS matrices. This desktop repository
 ignores those byproducts; its release bundle consumes the PNG, ICNS, ICO, and
 Windows Store assets in `src-tauri/icons/`.
 
-## Palette
+## In the app
+
+The app uses Nouveau, the theme it shares with `mere.run` and its docs. The copy
+and how to refresh it are in `web/src/nouveau/`. Inside the app, the mark is
+drawn in the theme's colors by `web/src/components/BrandMark.tsx`.
+
+## Mark palette
+
+These colors belong to the mark, the app icon, and the social card, not to the
+app's interface.
 
 | Role | Color |
 | --- | --- |

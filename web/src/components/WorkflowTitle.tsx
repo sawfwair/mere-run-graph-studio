@@ -37,9 +37,9 @@ export function WorkflowTitle({ name, location, onRename }: {
     }} />;
   }
   return (
-    <h1 title={location ?? name}>
+    <h1 className="topbar-title" title={location ?? name}>
       <button className="workflow-title" onClick={() => setEditing(true)} aria-label={`Rename workflow ${name}`}>
-        <span>{name}</span><Pencil size={13} aria-hidden="true" />
+        <span>{name}</span><Pencil size={12} aria-hidden="true" />
       </button>
     </h1>
   );

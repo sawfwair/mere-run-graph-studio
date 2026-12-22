@@ -56,6 +56,7 @@ import {
 import { panIntoView, uncovered, viewShowing } from '../placement';
 import { bestPort, type LooseWire } from '../connections';
 import { portTypeKey, type StudioMode } from '../ui';
+import { useAppearance } from '../theme';
 import type { NodeRunPreview, NodeRunPreviewItem } from '../run-preview';
 import type { NodeExecutionState } from '../canvas-execution';
 import type { DeleteRequest, EdgeRemoval } from '../document-edits';
@@ -238,6 +239,9 @@ function useWorkflowNodeActions(handlers: WorkflowNodeHandlers) {
   }), []);
 }
 
+// Leaves room for the buttons above the graph and the run bar below it.
+const FIT = { padding: { top: '64px', bottom: '88px', x: '6%' }, maxZoom: 1.1 } as const;
+
 const nodeTypes = {
   workflow: WorkflowNode,
   'graph-input': GraphInputNode,
@@ -329,8 +333,9 @@ function wireToNode(wire: LooseWire, targetId: string, graph: WorkflowGraph, cat
 
 /** Marks a card that just changed without holding any state for it. */
 function glow(shell: HTMLElement | null, id: string): void {
+  const ring = '0 0 0 3px var(--accent)';
   shell?.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"] > *`)?.animate(
-    [{ boxShadow: '0 0 0 2px #b9f279, 0 0 34px 6px #b9f27966' }, { boxShadow: '0 0 0 2px #b9f279, 0 0 34px 6px #b9f27966', offset: 0.6 }, { boxShadow: '0 0 0 0 #b9f27900' }],
+    [{ boxShadow: ring }, { boxShadow: ring, offset: 0.6 }, { boxShadow: '0 0 0 0 transparent' }],
     { duration: 2600, easing: 'ease-out' },
   );
 }
@@ -540,6 +545,7 @@ export function GraphCanvas({
   onUnsupportedFileDrop,
   onQuickAdd,
 }: GraphCanvasProps): ReactElement {
+  const appearance = useAppearance();
   const { screenToFlowPosition, flowToScreenPosition, getNode, getNodesBounds, getViewport, setViewport } = useReactFlow<StudioFlowNode>();
   const actions = useWorkflowNodeActions({
     graph, onGraphChange, onPinPreview, onUnpinPreview, onSaveOutput, onUseOutput, onRaceModels, onInstallModel,
@@ -948,7 +954,7 @@ export function GraphCanvas({
       fitView={opening.fit}
       minZoom={0.25}
       maxZoom={1.8}
-      fitViewOptions={{ padding: '8.334%', maxZoom: 1.1 }}
+      fitViewOptions={FIT}
       snapToGrid
       snapGrid={[16, 16]}
       deleteKeyCode={['Backspace', 'Delete']}
@@ -983,7 +989,7 @@ export function GraphCanvas({
         }
       }}
       onDrop={dropNode}
-      forceColorMode="dark"
+      forceColorMode={appearance}
     >
       <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color="var(--canvas-dot)" />
       <Controls position="bottom-left" orientation="horizontal" showInteractive={false} />

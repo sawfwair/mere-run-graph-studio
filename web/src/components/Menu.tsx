@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 
 import { shortcutLabel } from '../platform';
 
@@ -11,15 +11,20 @@ export interface MenuAction {
   shortcut?: string;
   disabled?: boolean;
   danger?: boolean;
+  /** One of a set of choices, and whether it is the current one. */
+  checked?: boolean;
+  /** Shown only where the toolbar has no room for this command. */
+  compactOnly?: boolean;
   /** Starts a new block of related commands. */
   divided?: boolean;
   run: () => void;
 }
 
 function focusItem(menu: HTMLElement | null, move: (index: number, count: number) => number): void {
-  const items = [...(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
-  const index = items.findIndex((item) => item === window.document.activeElement);
-  items[move(index, items.length)]?.focus();
+  const items = [...(menu?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])];
+  const shown = items.filter((item) => item.checkVisibility());
+  const index = shown.findIndex((item) => item === window.document.activeElement);
+  shown[move(index, shown.length)]?.focus();
 }
 
 const MOVES: Partial<Record<string, (index: number, count: number) => number>> = {
@@ -71,15 +76,17 @@ export function MenuList({ label, items, style, className, onClose }: {
         <button
           key={item.id}
           type="button"
-          role="menuitem"
+          role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+          aria-checked={item.checked}
           tabIndex={-1}
           disabled={item.disabled}
-          className={`menu-item ${item.danger ? 'danger' : ''} ${item.divided ? 'divided' : ''}`}
+          className={`menu-item ${item.danger ? 'danger' : ''} ${item.divided ? 'divided' : ''} ${item.compactOnly ? 'compact-only' : ''}`}
           onClick={() => { onClose(); item.run(); }}
         >
           <span className="menu-icon" aria-hidden="true">{item.icon}</span>
           <span>{item.label}</span>
           {item.shortcut ? <kbd aria-hidden="true">{shortcutLabel(item.shortcut)}</kbd> : null}
+          {item.checked ? <Check size={13} aria-hidden="true" /> : null}
         </button>
       ))}
     </div>

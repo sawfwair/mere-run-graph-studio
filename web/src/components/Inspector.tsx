@@ -50,7 +50,6 @@ import {
   categoryTitle,
   describeReference,
   friendlyLabel,
-  friendlyType,
   isLongTextField,
   isSliderField,
   splitFieldsForMode,
@@ -455,7 +454,7 @@ function ArgumentField({
       <div className="field-heading">
         <span>{label}{field.required ? <b className="required-mark" title="Required">*</b> : null}</span>
         <span className="field-heading-actions">
-          <small>{field.name === modelFieldFor(entry) ? 'model' : mode === 'easy' ? friendlyType(field.type) : field.type}</small>
+          {mode === 'pro' ? <small>{field.name === modelFieldFor(entry) ? 'model' : field.type}</small> : null}
           {promotable ? (
             <button
               className="icon-button tiny"
@@ -959,15 +958,6 @@ function GraphInspector({
   onSidecarChange,
   onSelectNodes,
 }: Pick<InspectorProps, 'graph' | 'catalog' | 'sidecar' | 'mode' | 'onGraphChange' | 'onSidecarChange' | 'onSelectNodes'>) {
-  const edgeCount = useMemo(
-    () => graph.nodes.reduce(
-      (count, node) => count + Object.values(node.arguments).filter(
-        (value) => isGraphReference(value) && value.$ref.startsWith('nodes.'),
-      ).length,
-      0,
-    ),
-    [graph.nodes],
-  );
   return (
     <>
       <Section title={mode === 'easy' ? 'Workflow' : 'Graph'}>
@@ -981,12 +971,6 @@ function GraphInspector({
             onChange={(event) => onGraphChange({ ...graph, execution: { ...graph.execution, max_parallel_nodes: Number(event.target.value) } })}
           /></label>
         ) : null}
-        <div className="stat-strip" role="group" aria-label="Workflow summary">
-          <span><strong>{graph.nodes.length}</strong> {graph.nodes.length === 1 ? 'node' : 'nodes'}</span>
-          <span><strong>{edgeCount}</strong> {edgeCount === 1 ? 'connection' : 'connections'}</span>
-          <span><strong>{Object.keys(graph.inputs).length}</strong> inputs</span>
-          <span><strong>{Object.keys(graph.outputs).length}</strong> outputs</span>
-        </div>
       </Section>
       <Section title="Workflow outline" count={graph.nodes.length}>
         <div className="workflow-outline">
@@ -1061,7 +1045,7 @@ function inspectorSubtitle(props: InspectorProps, node: WorkflowNode | undefined
   if (node) return props.mode === 'easy' ? categoryTitle(entry?.category) : node.id;
   if (props.selectedInputName) return 'Graph input';
   if (props.selectedOutputName) return 'Graph output';
-  return editorLabel ?? props.graph.name;
+  return editorLabel ?? '';
 }
 
 function InspectorContent({ props, node }: { props: InspectorProps; node: WorkflowNode | undefined }) {
@@ -1099,7 +1083,7 @@ export function Inspector(props: InspectorProps): ReactElement {
     <aside className="inspector-panel">
       <div className={`panel-heading inspector-heading ${node ? `cat-${category}` : ''}`}>
         <span className="heading-icon"><Icon size={14} strokeWidth={1.9} /></span>
-        <span className="heading-copy"><strong>{headingTitle}</strong><small>{headingSubtitle}</small></span>
+        <span className="heading-copy"><strong>{headingTitle}</strong>{headingSubtitle ? <small>{headingSubtitle}</small> : null}</span>
         <button className="panel-collapse" title="Collapse inspector" aria-label="Collapse inspector" onClick={() => props.onCollapsedChange(true)}>
           <PanelRightClose size={15} />
         </button>

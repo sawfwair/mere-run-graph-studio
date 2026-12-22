@@ -5,7 +5,6 @@ import {
   AppWindow,
   ArrowRight,
   BookmarkPlus,
-  Check,
   ClipboardCheck,
   CloudCog,
   Columns2,
@@ -16,16 +15,15 @@ import {
   FolderOpen,
   Frame,
   LayoutGrid,
-  LibraryBig,
   ListChecks,
   Play,
   Plus,
   Redo2,
   Save,
-  Search,
   SlidersHorizontal,
   Sparkles,
   StickyNote,
+  SunMoon,
   Undo2,
   Upload,
   Workflow,
@@ -61,7 +59,8 @@ import { ReadinessChip } from './components/ReadinessChip';
 import { StartScreen } from './components/StartScreen';
 import { ToastStack } from './components/Toasts';
 import { Topbar } from './components/Topbar';
-import { WorkflowTitle } from './components/WorkflowTitle';
+import { Viewbar } from './components/Viewbar';
+import { setThemeChoice, THEME_CHOICES } from './theme';
 import {
   addCatalogNode,
   addEditorGroup,
@@ -346,10 +345,6 @@ function findModelRoute(
   return null;
 }
 
-function viewTabClass(view: StudioView, target: StudioView, base = ''): string {
-  return `${base}${view === target ? ' active' : ''}`.trim();
-}
-
 // Exported so the visual harness (web/harness) can mount the real editor shell
 // against a mock runtime. Not otherwise used outside this module.
 function InstallSheet({ installs, guide, runsNext, scope, onClose }: {
@@ -432,7 +427,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     setBusy(null);
   }, []);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
-  const [diagnosticTitle, setDiagnosticTitle] = useState('Ready');
+  const [diagnosticTitle, setDiagnosticTitle] = useState('Checks');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
@@ -1781,6 +1776,9 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
           icon: mode === 'easy' ? <SlidersHorizontal size={14} /> : <Sparkles size={14} />,
           run: () => switchMode(mode === 'easy' ? 'pro' : 'easy'),
         },
+        ...THEME_CHOICES.map(({ id, label }) => ({
+          id: `theme-${id}`, title: `Appearance: ${label}`, keywords: 'theme color dark light mode', icon: <SunMoon size={14} />, run: () => setThemeChoice(id),
+        })),
         { id: 'help', title: 'Shortcuts and tips', hint: '?', icon: <Command size={14} />, run: () => setHelpOpen(true) },
       ],
     };
@@ -1948,7 +1946,11 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       selectedNodeIds.length, selectedInputName, selectedOutputName, selectedEditorItemId)}>
       <Topbar
         {...{ mode, health, busy, dirty, canUndo, canRedo, executor, executors, onOpenSettings, onSignOut }}
+        name={graph.name}
+        location={projectPath}
         empty={!graph.nodes.length}
+        runElsewhere={view === 'app'}
+        onRename={(name) => setGraph({ ...graph, name })}
         onNew={newWorkflow}
         onOpen={() => void openProjects()}
         onSave={() => void saveProject()}
@@ -1969,39 +1971,8 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
 
       {(() => (
       <main className="workspace">
-        <div className="workspace-heading">
-          <div className="workspace-identity">
-            <span className="workspace-eyebrow">{projectPath ?? 'Not saved to a file yet'}</span>
-            <WorkflowTitle name={graph.name} location={projectPath} onRename={(name) => setGraph({ ...graph, name })} />
-          </div>
-          {canAsk ? <button className="ask-button" aria-label="Ask for a change" aria-expanded={askOpen} onClick={() => setAskOpen((current) => !current)} title={`Ask for a change (${shortcutLabel('mod+j')})`}><Sparkles size={14} /><span>Ask</span></button> : null}
-          <button className={`save-state ${dirty ? 'unsaved' : ''}`} onClick={() => void saveProject()} title={`Save workflow (${shortcutLabel('mod+s')})`}>
-            {dirty ? <span className="save-dot" /> : <Check size={12} />}
-            {dirty ? 'Unsaved changes' : projectPath ? 'Saved' : 'No changes'}
-          </button>
-        </div>
-        {(() => (
-        <div className="viewbar">
-          <div className="segmented" role="tablist">
-            <button role="tab" aria-selected={view === 'app'} title="App: a form with results (0)" className={viewTabClass(view, 'app', 'app-tab')} onClick={() => setView('app')}><AppWindow size={14} /> App</button>
-            <button role="tab" aria-selected={view === 'canvas'} title="Canvas (1)" className={viewTabClass(view, 'canvas')} onClick={() => setView('canvas')}><Workflow size={14} /> Canvas</button>
-            <button role="tab" aria-selected={view === 'board'} title="Comparison board" className={viewTabClass(view, 'board')} onClick={() => setView('board')}><Columns2 size={14} /> Board{sidecar.board?.length ? ` ${sidecar.board.length}` : ''}</button>
-            {mode === 'pro' ? (
-              <button role="tab" aria-selected={view === 'program'} title="Program (2)" className={viewTabClass(view, 'program')} onClick={() => setView('program')}><Frame size={14} /> Program</button>
-            ) : null}
-            {mode === 'pro' ? (
-              <button role="tab" aria-selected={view === 'json'} title="Graph JSON (3)" className={viewTabClass(view, 'json')} onClick={() => setView('json')}><FileJson2 size={14} /> JSON</button>
-            ) : null}
-            {mode === 'pro' ? (
-              <button role="tab" aria-selected={view === 'prepare'} title="Prepare (4)" className={viewTabClass(view, 'prepare')} onClick={() => setView('prepare')}><CloudCog size={14} /> Prepare</button>
-            ) : null}
-            <button role="tab" aria-selected={view === 'runs'} title="Runs (5)" className={viewTabClass(view, 'runs')} onClick={() => showView('runs')}><Play size={14} /> Runs</button>
-            <button role="tab" aria-selected={view === 'catalog'} title="Library" className={viewTabClass(view, 'catalog', 'mobile-catalog-tab')} onClick={() => setView('catalog')}><LibraryBig size={14} /> Library</button>
-            <button role="tab" aria-selected={view === 'inspector'} title="Inspector" className={viewTabClass(view, 'inspector', 'compact-inspector-tab')} onClick={() => setView('inspector')}><SlidersHorizontal size={14} /> Inspect</button>
-          </div>
-          <button className="palette-hint" onClick={() => openPalette()} title={`Search actions, nodes, and templates (${shortcutLabel('mod+k')})`}><Search size={13} /><span>Search</span><kbd>{shortcutLabel('mod+k')}</kbd></button>
-        </div>
-        ))()}
+        <Viewbar {...{ view, mode, askOpen, canAsk }} boardCount={sidecar.board?.length ?? 0} onView={showView}
+          onSearch={() => openPalette()} onAsk={() => setAskOpen((current) => !current)} />
         {(() => (
         view === 'app' ? (
           <AppView

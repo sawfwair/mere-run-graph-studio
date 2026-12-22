@@ -10,6 +10,7 @@ import {
   Info,
 } from 'lucide-react';
 
+import { ThemeMenu } from './ThemeMenu';
 import type { StudioMode } from '../ui';
 import type { Diagnostic } from '../types';
 
@@ -79,13 +80,14 @@ function DiagnosticStatusbar({ open, title, severity, counts, mode, nodeCount, e
         {counts.blocker ? <button className="status-chip danger" onClick={() => onFilter('blocker')}><CircleAlert size={12} /> {counts.blocker}</button> : null}
         {counts.warning ? <button className="status-chip warning" onClick={() => onFilter('warning')}><AlertTriangle size={12} /> {counts.warning}</button> : null}
       </div>
-      <div className="statusbar-stats">
+      <div className="statusbar-stats" hidden={!nodeCount}>
         <span>{nodeCount} {nodeCount === 1 ? 'node' : 'nodes'}</span>
         <i />
         <span>{edgeCount} {edgeCount === 1 ? 'connection' : 'connections'}</span>
         {mode === 'pro' ? <><i /><span className="statusbar-executor">{executor}</span></> : null}
       </div>
       <div className="statusbar-right">
+        <ThemeMenu />
         <button className="statusbar-help" onClick={onOpenHelp} title="Shortcuts and tips (?)" aria-label="Shortcuts and tips"><CircleHelp size={14} /> Help</button>
       </div>
     </div>

@@ -32,7 +32,7 @@ import {
   type AppSetup,
   type VariationCandidate,
 } from '../app-mode';
-import { friendlyType, portTypeKey, summarizeValue, textValue } from '../ui';
+import { portTypeKey, summarizeValue, textValue } from '../ui';
 import { fieldChoices, numberPresets, stringChoices } from '../field-choices';
 import { FiniteSelect } from './FiniteSelect';
 import { FieldChoiceEditor } from './FieldChoiceEditor';
@@ -91,7 +91,6 @@ function AppHeader({ title, tagline, fieldCount, showSettings, onToggleSettings,
   return (
     <header className="app-form-head">
       <div className="app-identity">
-        <span className="app-badge"><Sparkles size={16} /></span>
         <div>
           <h2>{title}</h2>
           <p>{tagline || (fieldCount ? 'Fill in the form, then run it.' : 'Runs with the settings on the canvas.')}</p>
@@ -420,7 +419,6 @@ function AppFieldControl(props: AppFieldControlProps) {
     return (
       <div className="app-prompt">
         <textarea rows={4} value={text} placeholder="Describe the output" onChange={(event) => onChange(event.target.value)} />
-        <small>{text.trim().length} characters</small>
       </div>
     );
   }
@@ -463,7 +461,7 @@ function AppFieldInput(props: AppFieldControlProps) {
     <label className={`app-field t-${type} ${isPrompt ? 'is-prompt' : ''}`}>
       <div className="app-field-head">
         <span className="app-field-label">{isPrompt ? <Sparkles size={13} /> : null}{label}{definition.required ? <em>*</em> : null}</span>
-        <small>{locked ? 'locked' : friendlyType(definition.type)}</small>
+        {locked ? <small>locked</small> : null}
       </div>
       <AppFieldControl {...props} />
       {definition.description && !locked ? <small className="app-field-hint">{definition.description}</small> : null}
