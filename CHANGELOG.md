@@ -1,0 +1,51 @@
+# Changelog
+
+Notable changes to Mere Graph Studio, newest first.
+
+## 0.4.0 - Unreleased
+
+### Start here
+
+- New workflows open on a start screen. Say what you want to make, and Studio
+  builds the workflow for a picture, video, music, speech, or sound effect.
+- Studio suggests an installed model that fits your computer's memory. If you
+  need one, you see its download size and license terms before anything
+  downloads.
+- Six finished examples show what a workflow can do. **Remix** opens the
+  workflow that made the result.
+- Setup finds `mere.run` for you, and looks again when you come back to the
+  window.
+
+### Build
+
+- **Ask** for a change in your own words. Studio lists each edit first, and
+  **Undo** takes all of them back in one step. Ask runs on an installed text
+  model, in the desktop app only.
+- Drop a connection on empty canvas to add a step that fits. Right-click the
+  canvas for more actions.
+- Copy, cut, paste, and duplicate steps, within a workflow or between two.
+- A note on the canvas says what a workflow still needs before it can run, and
+  takes you there.
+
+### Run
+
+- Each step shows its stage, step count, and time left while it runs. This needs
+  a `mere.run` release later than 1.0.0. With older versions, runs look as they
+  did before.
+- When a run fails, Studio names the step and the reason.
+- In the App view, one click adds the suggested form fields and results. You can
+  download the results.
+
+### Files
+
+- The File menu has **Save**, **Save as**, **Open**, and rename.
+- Studio asks before anything replaces or closes unsaved work.
+
+### Fixed
+
+- Finished video and audio play in the app.
+- Checking a connected machine from the desktop app works.
+- Steps moved with the arrow keys stay where you put them.
+- Renaming a workflow input no longer changes other inputs whose names start the
+  same way.
+- Text is at least 11 pixels tall on every main screen.
