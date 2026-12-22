@@ -11,7 +11,9 @@ import {
 } from '../graph';
 import { parseJsonValue } from '../decode';
 import { useJsonDraft } from '../use-draft';
+import { isInstalled, modelTitle } from '../model-guide';
 import { candidateModels, modelFieldFor } from '../models';
+import { useModelGuide } from '../use-models';
 import { fieldChoices } from '../field-choices';
 import { FiniteSelect } from './FiniteSelect';
 import { FieldChoiceEditor } from './FieldChoiceEditor';
@@ -301,14 +303,15 @@ function NodeModelSelector({ data, entry, value }: {
   entry: CatalogEntry | undefined;
   value: WorkflowNodeValue;
 }) {
+  const guide = useModelGuide();
   const modelField = modelFieldFor(entry);
   const currentModel = modelField ? value.arguments[modelField] : undefined;
-  const models = modelField ? candidateModels(entry, currentModel, data.availableModels) : [];
+  const models = modelField ? candidateModels(entry, currentModel, data.availableModels, guide) : [];
   if (!modelField || !models.length) return null;
   const available = data.availableModels ?? [];
-  const missing = typeof currentModel === 'string' && available.length > 0 && !available.includes(currentModel);
+  const missing = typeof currentModel === 'string' && available.length > 0 && !isInstalled(guide, currentModel, available);
   return <div className={`node-model nodrag ${missing ? 'missing' : ''}`}>
-    <span className="node-model-icon" title={missing ? `${String(currentModel)} is not installed on the selected executor` : undefined}>
+    <span className="node-model-icon" title={missing ? `${modelTitle(guide, String(currentModel))} is not installed on the selected executor` : undefined}>
       {missing ? <AlertTriangle size={11} /> : <Cpu size={11} />}
     </span>
     <select
@@ -318,8 +321,8 @@ function NodeModelSelector({ data, entry, value }: {
       aria-label="Model"
       title={`Model: ${typeof currentModel === 'string' ? currentModel : 'default'}`}
     >
-      {typeof currentModel !== 'string' ? <option value="">Default model</option> : null}
-      {models.map((model) => <option key={model} value={model}>{model}</option>)}
+      {typeof currentModel !== 'string' ? <option value="">Engine’s default model</option> : null}
+      {models.map((model) => <option key={model} value={model}>{modelTitle(guide, model)}</option>)}
     </select>
     <InstallModelButton data={data} currentModel={currentModel} missing={missing} />
     <RaceModelsButton data={data} nodeId={value.id} models={models} />
@@ -455,6 +458,11 @@ function NodeSettings({ data, creativeMedia, hasOutput }: {
     : settings;
 }
 
+function NodeNetwork({ entry }: { entry: CatalogEntry | undefined }) {
+  if (entry?.requirements?.network_access === undefined) return null;
+  return <div className="node-network"><NetworkBadge entry={entry} /></div>;
+}
+
 function NodeBody({ data, category }: { data: WorkflowNodeData; category: keyof typeof categoryIcons }) {
   const { entry, value, mode, preview, artifactBlob, onArgumentChange } = data;
   const creativeMedia = mode === 'easy' && Boolean(entry?.outputs.some((field) => field.type.startsWith('asset')));
@@ -463,7 +471,7 @@ function NodeBody({ data, category }: { data: WorkflowNodeData; category: keyof 
     onPin={data.onPinPreview} onUnpin={data.onUnpinPreview} onSave={data.onSaveOutput} onUse={data.onUseOutput} />;
   return <>
     {showNodeExecution(mode, hasOutput, data.execution) ? <NodeExecution execution={data.execution} /> : null}
-    <div className="node-network"><NetworkBadge entry={entry} /></div>
+    <NodeNetwork entry={entry} />
     <MediaStage creativeMedia={creativeMedia} hasOutput={hasOutput} output={output} category={category} />
     <NodeSettings data={data} creativeMedia={creativeMedia} hasOutput={hasOutput} />
     {entry?.presentation?.style === 'material' ? (

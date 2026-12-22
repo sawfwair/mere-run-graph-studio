@@ -40,7 +40,7 @@ describe('summarizeModelPreflight', () => {
     expect(summary.downloadBytes).toBe(260 * 1024 * 1024);
     expect(summary.requiredBytes).toBe(520 * 1024 * 1024);
     expect(summary.availableBytes).toBe(40 * 1024 * 1024 * 1024);
-    expect(summary.usageTerms).toEqual(['Non-commercial research license']);
+    expect(summary.usageTerms).toEqual([{ text: 'Non-commercial research license', url: null }]);
     expect(summary.notes).toContain('Pulls a companion VAE.');
     expect(summary.cloud).toBe(false);
   });
@@ -49,12 +49,32 @@ describe('summarizeModelPreflight', () => {
     const envelope: JsonValue = {
       status: 'blocked',
       result: { models: [{ id: 'video-ltx-av', supported: false, status: 'blocked_unsupported' }] },
-      diagnostics: [{ severity: 'blocker', title: 'Unsupported', message: 'Requires unified memory.' }],
+      diagnostics: [{ id: 'model_no_download_source', severity: 'blocker', title: 'No source', message: 'This model has no public download.' }],
     };
     const summary = summarizeModelPreflight('video-ltx-av', doc(envelope));
     expect(summary.blocked).toBe(true);
     expect(summary.supported).toBe(false);
-    expect(summary.blockers).toEqual(['Requires unified memory.']);
+    expect(summary.blockers).toEqual(['This model has no public download.']);
+  });
+
+  it('lets the sheet resolve terms and hardware checks, as mere.run 1.0 reports them', () => {
+    const summary = summarizeModelPreflight('sfx-woosh-dflow', doc({
+      status: 'blocked',
+      summary: '0 model(s) selected for download, 1 blocker(s), 0 warning(s).',
+      result: {
+        estimated_download_bytes: 0,
+        models: [{
+          id: 'sfx-woosh-dflow', status: 'blocked_usage_terms', supported: false, installed: false, estimated_download_bytes: 0,
+          usage_terms: [{ component: 'model', license: 'CC BY-NC 4.0', license_url: 'https://example.com/LICENSE', summary: 'For non-commercial use.' }],
+        }],
+      },
+      diagnostics: [
+        { id: 'model_usage_terms_unacknowledged', severity: 'blocker', title: 'Terms', message: 'Pass --accept-model-license.' },
+        { id: 'model_unsupported', severity: 'blocker', title: 'Unsupported', message: 'Needs 64 GB.' },
+      ],
+    }));
+    expect(summary).toMatchObject({ blocked: false, blockers: [], supported: false, downloadBytes: null });
+    expect(summary.usageTerms).toEqual([{ text: 'For non-commercial use.', url: 'https://example.com/LICENSE' }]);
   });
 
   it('treats a stderr-only failure as blocking', () => {

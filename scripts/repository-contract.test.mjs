@@ -206,6 +206,9 @@ test('native Studio remains local and unauthenticated by construction', async ()
   const connectSources = tauri.app.security.csp.match(/connect-src ([^;]+);/u)?.[1].split(/\s+/u);
   assert.deepEqual(connectSources, ['ipc:', 'http://ipc.localhost']);
   assert.doesNotMatch(tauri.app.security.csp, /https:\/\//u);
+  // Without this, finished videos and audio load in development but not in the app.
+  assert.match(tauri.app.security.csp, /media-src 'self' blob:/u);
+  assert.match(await text('cloud/worker.ts'), /"media-src 'self' blob:"/u);
   assert.match(await text('web/vite.config.ts'), /outDir: '\.\.\/dist\/desktop'/u);
 });
 

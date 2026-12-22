@@ -1,21 +1,28 @@
-import type { CommandDocument, JsonObject, JsonValue } from './types';
+import type { CommandDocument, JsonObject, JsonValue, ModelPull } from './types';
 
 // The install review sheet reads a `mere.run model pull --preflight --json`
 // envelope (or the cloud runtime's synthetic equivalent). This module distils
 // that document into a flat, render-ready summary so the component stays dumb.
+
+export interface UsageTerm {
+  text: string;
+  /** Where the full licence is published, when the engine reports it. */
+  url: string | null;
+}
 
 export interface ModelPreflightSummary {
   model: string;
   status: string;
   supported: boolean;
   installed: boolean;
+  /** Something no checkbox in the sheet can resolve. */
   blocked: boolean;
   cloud: boolean;
   summary: string | null;
   downloadBytes: number | null;
   requiredBytes: number | null;
   availableBytes: number | null;
-  usageTerms: string[];
+  usageTerms: UsageTerm[];
   blockers: string[];
   notes: string[];
 }
@@ -28,9 +35,8 @@ const asString = (value: JsonValue | undefined): string | null => (typeof value 
 const asNumber = (value: JsonValue | undefined): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
 
-function stringList(value: JsonValue | undefined): string[] {
-  return asArray(value).filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
-}
+// Accepting the terms or choosing to continue on unsupported hardware clears these.
+const RESOLVED_IN_SHEET = new Set<JsonValue>(['model_usage_terms_unacknowledged', 'model_unsupported']);
 
 /** Pick the preflight model entry that matches the requested id, else the
  *  selected one, else the first — tolerating a document that omits models. */
@@ -68,13 +74,6 @@ function failedPreflight(base: ModelPreflightSummary, document: CommandDocument 
   return { ...base, blocked: true, blockers: message ? [message] : ['Could not inspect this model.'] };
 }
 
-function installState(status: string, entry: JsonObject | null, blockers: string[]): Pick<ModelPreflightSummary, 'installed' | 'blocked'> {
-  return {
-    installed: entry?.installed === true || status === 'installed' || status === 'ready',
-    blocked: status === 'blocked' || blockers.length > 0,
-  };
-}
-
 function objectOrEmpty(value: JsonValue | undefined): JsonObject {
   return isObject(value) ? value : {};
 }
@@ -83,8 +82,16 @@ function modelName(entry: JsonObject | null, fallback: string): string {
   return asString(entry?.id) ?? fallback;
 }
 
-function usageTerms(entry: JsonObject | null): string[] {
-  return entry ? stringList(entry.usage_terms) : [];
+function usageTerm(value: JsonValue): UsageTerm[] {
+  if (typeof value === 'string' && value.trim()) return [{ text: value, url: null }];
+  if (!isObject(value)) return [];
+  const text = asString(value.summary) ?? asString(value.license);
+  return text ? [{ text, url: asString(value.license_url) }] : [];
+}
+
+/** A download size, ignoring the zero the engine reports before terms are accepted. */
+function downloadSize(entry: JsonObject | null, result: JsonObject): number | null {
+  return firstNumber(entry?.estimated_download_bytes, result.estimated_download_bytes) || null;
 }
 
 export function summarizeModelPreflight(model: string, document: CommandDocument | null): ModelPreflightSummary {
@@ -111,20 +118,23 @@ export function summarizeModelPreflight(model: string, document: CommandDocument
   const entry = pickModelEntry(asArray(result.models), model);
   const store = objectOrEmpty(result.model_store);
   const diagnostics = asArray(envelope.diagnostics).filter(isObject);
-  const blockers = diagnosticMessages(diagnostics, new Set(['blocker']), 'Blocker');
+  const blockers = diagnosticMessages(
+    diagnostics.filter((item) => !RESOLVED_IN_SHEET.has(item.id)), new Set(['blocker']), 'Blocker',
+  );
   const notes = diagnosticMessages(diagnostics, new Set(['warning', 'note']), '');
 
   return {
     model: modelName(entry, model),
     status,
     supported: entry?.supported !== false,
-    ...installState(status, entry, blockers),
+    installed: entry?.installed === true || status === 'installed',
+    blocked: blockers.length > 0,
     cloud: envelope.cloud === true,
     summary: asString(envelope.summary),
-    downloadBytes: firstNumber(entry?.estimated_download_bytes, result.estimated_download_bytes),
+    downloadBytes: downloadSize(entry, result),
     requiredBytes: firstNumber(entry?.estimated_required_bytes, result.estimated_required_bytes),
     availableBytes: asNumber(store.available_bytes),
-    usageTerms: usageTerms(entry),
+    usageTerms: asArray(entry?.usage_terms).flatMap(usageTerm),
     blockers,
     notes,
   };
@@ -149,4 +159,19 @@ export function pullFraction(received: number | null, total: number | null, perc
   if (percent !== null && percent >= 0) return Math.min(1, percent / 100);
   if (received !== null && total !== null && total > 0) return Math.min(1, received / total);
   return null;
+}
+
+/** The record to show when an install could not start or its progress was lost. */
+export function failedModelPull(model: string, error: unknown): ModelPull {
+  return {
+    model,
+    state: 'failed',
+    percent: null,
+    received_bytes: null,
+    total_bytes: null,
+    detail: error instanceof Error ? error.message : String(error),
+    install_path: null,
+    stderr: '',
+    updated_at: new Date().toISOString(),
+  };
 }

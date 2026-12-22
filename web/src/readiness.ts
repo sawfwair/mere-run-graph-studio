@@ -1,5 +1,6 @@
 import { catalogEntryFor, referencesIn } from './graph';
-import { missingModels, referencedModels } from './models';
+import { EMPTY_GUIDE, modelTitle, pickDownload, type ModelGuide } from './model-guide';
+import { missingModels, modelFieldFor, referencedModels } from './models';
 import { friendlyLabel, portTypeKey } from './ui';
 import type { CatalogEntry, CatalogField, GraphInputDefinition, JsonValue, StudioDocument, WorkflowGraph, WorkflowNode } from './types';
 
@@ -15,7 +16,10 @@ export interface ReadinessIssue {
   title: string;
   nodeId?: string;
   inputName?: string;
+  /** A model to install, along with any fix. */
   model?: string;
+  /** A setting that resolves the issue in one step. */
+  fix?: { field: string; value: string };
 }
 
 const isAsset = (type: CatalogField['type']): boolean => portTypeKey(type) === 'asset';
@@ -36,6 +40,7 @@ function missingTitle(field: CatalogField, title: string): string {
 /** Required settings left empty. An empty string is only a blocker where it must name a file. */
 function requiredIssue(node: WorkflowNode, field: CatalogField, title: string): ReadinessIssue | null {
   const value = node.arguments[field.name];
+  if (field.suggested !== undefined) return null;
   if (field.required !== true || field.default !== undefined || field.secret || !isBlank(value)) return null;
   return {
     id: `node:${node.id}:${field.name}`,
@@ -92,16 +97,35 @@ function inputIssues({ graph, inputs }: StudioDocument): ReadinessIssue[] {
   });
 }
 
-function modelIssues(graph: WorkflowGraph, installed: string[] | null): ReadinessIssue[] {
-  if (!installed) return [];
+function missingModelIssues(graph: WorkflowGraph, installed: string[], guide: ModelGuide): ReadinessIssue[] {
   const usage = referencedModels(graph);
-  return missingModels(graph, installed).map((model) => ({
+  return missingModels(graph, installed, guide).map((model) => ({
     id: `model:${model}`,
     severity: 'warning',
-    title: `${model} isn’t installed on this target`,
+    title: `${modelTitle(guide, model)} isn’t installed on this target`,
     nodeId: usage.find((item) => item.model === model)?.nodeId,
     model,
   }));
+}
+
+/** A node without a model runs on an engine default that may not be installed. */
+function unchosenModelIssue(node: WorkflowNode, entry: CatalogEntry | undefined, guide: ModelGuide): ReadinessIssue | null {
+  const field = entry?.inputs.find((candidate) => candidate.name === modelFieldFor(entry));
+  if (!entry || !field || field.default !== undefined || !isBlank(node.arguments[field.name])) return null;
+  const issue = { id: `model:${node.id}`, severity: 'warning' as const, nodeId: node.id };
+  if (typeof field.suggested === 'string') {
+    return { ...issue, title: `Choose a model for ${entry.title}`, fix: { field: field.name, value: field.suggested } };
+  }
+  const download = pickDownload(entry, guide);
+  return download ? { ...issue, title: `Get a model for ${entry.title}`, model: download.id, fix: { field: field.name, value: download.id } } : null;
+}
+
+function modelIssues(graph: WorkflowGraph, catalog: CatalogEntry[], installed: string[] | null, guide: ModelGuide): ReadinessIssue[] {
+  if (!installed) return [];
+  return [
+    ...missingModelIssues(graph, installed, guide),
+    ...graph.nodes.map((node) => unchosenModelIssue(node, catalogEntryFor(node, catalog), guide)).filter((issue) => issue !== null),
+  ];
 }
 
 const rank = (issue: ReadinessIssue): number => (issue.severity === 'blocker' ? 0 : 1);
@@ -114,6 +138,7 @@ export function readinessIssues(
   document: StudioDocument,
   catalog: CatalogEntry[],
   installed: string[] | null,
+  guide: ModelGuide = EMPTY_GUIDE,
 ): ReadinessIssue[] {
   const { graph } = document;
   if (!graph.nodes.length) return [{ id: 'empty', severity: 'blocker', title: 'Add a node to get started' }];
@@ -121,10 +146,22 @@ export function readinessIssues(
   return [
     ...inputIssues(document),
     ...graph.nodes.flatMap((node) => nodeIssues(graph, node, catalog)),
-    ...modelIssues(graph, installed),
+    ...modelIssues(graph, catalog, installed, guide),
   ].sort((left, right) => rank(left) - rank(right));
 }
 
 export function runBlockers(issues: readonly ReadinessIssue[]): ReadinessIssue[] {
   return issues.filter((issue) => issue.severity === 'blocker');
+}
+
+/** The graph with every one-step fix applied. */
+export function withFixes(graph: WorkflowGraph, issues: readonly ReadinessIssue[]): WorkflowGraph {
+  const fixes = new Map(issues.flatMap((issue) => (issue.fix && issue.nodeId ? [[issue.nodeId, issue.fix] as const] : [])));
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) => {
+      const fix = fixes.get(node.id);
+      return fix ? { ...node, arguments: { ...node.arguments, [fix.field]: fix.value } } : node;
+    }),
+  };
 }

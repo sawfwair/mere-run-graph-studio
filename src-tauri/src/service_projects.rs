@@ -27,6 +27,7 @@ impl StudioService {
             runs: Mutex::new(HashMap::new()),
             processes: Mutex::new(HashMap::new()),
             model_pulls: Mutex::new(HashMap::new()),
+            asking: Mutex::new(None),
         };
         service.ensure_workspace_layout()?;
         service.restore_runs()?;
@@ -101,6 +102,12 @@ impl StudioService {
 
     pub fn models(&self) -> StudioResult<Value> {
         self.run_mere(&["model", "list", "--json"])
+            .map(|result| result.document())
+    }
+
+    /// What each model can do, its size, and the names it had before.
+    pub fn model_capabilities(&self) -> StudioResult<Value> {
+        self.run_mere(&["model", "capabilities", "--all", "--json"])
             .map(|result| result.document())
     }
 

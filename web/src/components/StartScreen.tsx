@@ -1,20 +1,25 @@
 import { useMemo, useState, type ReactElement } from 'react';
-import { AudioLines, Clapperboard, FolderOpen, Image as ImageIcon, Plus, RotateCw, SlidersHorizontal, Sparkles, Video, Workflow } from 'lucide-react';
+import { AudioWaveform, Clapperboard, Download, FolderOpen, Image as ImageIcon, MessageSquareQuote, Music, Plus, RotateCw, SlidersHorizontal, Sparkles, Video, Workflow } from 'lucide-react';
 
+import type { GalleryExample } from '../gallery';
 import { shortcutLabel } from '../platform';
 import { recentProjects } from '../project-paths';
 import { starterGoals, type StarterGoal } from '../starters';
 import { formatRelativeTime } from '../ui';
 import type { CatalogEntry, ProjectSummary, TemplateEntry } from '../types';
+import { ExampleGallery } from './Gallery';
+import { StepModelRow, stepModel, type ModelChoice } from './StepModels';
 
 const GOAL_ICONS: Record<StarterGoal['id'], ReactElement> = {
   image: <ImageIcon size={15} />,
   video: <Video size={15} />,
   'image-video': <Clapperboard size={15} />,
-  audio: <AudioLines size={15} />,
+  music: <Music size={15} />,
+  speech: <MessageSquareQuote size={15} />,
+  sfx: <AudioWaveform size={15} />,
 };
 
-interface StartScreenProps {
+interface StartScreenProps extends ModelChoice {
   catalog: CatalogEntry[];
   health: 'connecting' | 'ready' | 'error';
   busy: boolean;
@@ -22,7 +27,9 @@ interface StartScreenProps {
   templates: TemplateEntry[];
   /** Files can be dropped straight onto the canvas in the desktop app. */
   canDropFiles: boolean;
-  onStart: (goal: StarterGoal, prompt: string, run: boolean) => void;
+  examples: GalleryExample[];
+  onExample: (example: GalleryExample) => void;
+  onStart: (goal: StarterGoal, prompt: string, run: boolean, models: Record<string, string>) => void;
   onAddNode: () => void;
   onOpen: () => void;
   onOpenProject: (path: string) => void;
@@ -30,44 +37,59 @@ interface StartScreenProps {
   onReconnect: () => void;
 }
 
-function PromptStarter({ goals, busy, onStart }: { goals: StarterGoal[]; busy: boolean; onStart: StartScreenProps['onStart'] }) {
+function GoalPicker({ goals, goal, onGoal }: { goals: StarterGoal[]; goal: StarterGoal; onGoal: (id: StarterGoal['id']) => void }) {
+  return (
+    <div className="starter-goals" role="radiogroup" aria-label="What to make">
+      {goals.map((candidate) => (
+        <button key={candidate.id} type="button" role="radio" aria-checked={candidate.id === goal.id} title={candidate.description}
+          className={candidate.id === goal.id ? 'active' : ''} onClick={() => onGoal(candidate.id)}>
+          {GOAL_ICONS[candidate.id]} {candidate.title}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function PromptStarter({ goals, busy, onStart, ...choice }: { goals: StarterGoal[]; busy: boolean; onStart: StartScreenProps['onStart'] } & ModelChoice) {
   const [goalId, setGoalId] = useState(goals[0].id);
   const [prompt, setPrompt] = useState('');
   const goal = goals.find((candidate) => candidate.id === goalId) ?? goals[0];
   const ready = Boolean(prompt.trim()) && !busy;
+  const steps = goal.steps.map((entry) => stepModel(entry, choice)).filter((step) => step !== null);
+  const needsDownload = steps.some((step) => step.missing);
+  const start = (run: boolean) => onStart(goal, prompt, run, Object.fromEntries(steps.map((step) => [step.entry.kind, step.model])));
   return (
-    <form className="starter" onSubmit={(event) => { event.preventDefault(); if (ready) onStart(goal, prompt, true); }}>
-      <div className="starter-goals" role="radiogroup" aria-label="What to make">
-        {goals.map((candidate) => (
-          <button key={candidate.id} type="button" role="radio" aria-checked={candidate.id === goal.id} title={candidate.description}
-            className={candidate.id === goal.id ? 'active' : ''} onClick={() => setGoalId(candidate.id)}>
-            {GOAL_ICONS[candidate.id]} {candidate.title}
-          </button>
-        ))}
-      </div>
+    <form className="starter" onSubmit={(event) => { event.preventDefault(); if (ready) start(true); }}>
+      <GoalPicker goals={goals} goal={goal} onGoal={setGoalId} />
       <div className="starter-prompt">
-        <textarea rows={3} value={prompt} placeholder={goal.placeholder} aria-label="Describe what to make"
+        <textarea rows={3} value={prompt} placeholder={goal.placeholder} aria-label={goal.id === 'speech' ? 'Words to read aloud' : 'Describe what to make'}
           onChange={(event) => setPrompt(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
             // The page shortcut would run the empty canvas behind this form.
             event.preventDefault();
             event.stopPropagation();
-            if (ready) onStart(goal, prompt, true);
+            if (ready) start(true);
           }} />
         <div className="starter-actions">
-          <span>{goal.description}</span>
-          <button className="command-button" type="button" disabled={busy} onClick={() => onStart(goal, prompt, false)} title="Create the workflow without running it"><SlidersHorizontal size={13} /> Set up first</button>
-          <button className="command-button primary" type="submit" disabled={!ready} title={`Create the workflow and run it (${shortcutLabel('mod+enter')})`}><Sparkles size={13} /> Generate</button>
+          <div className="starter-models">
+            {steps.length
+              ? steps.map((step) => <StepModelRow key={step.entry.kind} step={step} labelled={steps.length > 1} guide={choice.guide} onPreferModel={choice.onPreferModel} />)
+              : <span className="starter-model">{goal.description}</span>}
+          </div>
+          <button className="command-button" type="button" disabled={busy} onClick={() => start(false)} title="Create the workflow without running it"><SlidersHorizontal size={13} /> Set up first</button>
+          <button className="command-button primary" type="submit" disabled={!ready} title={needsDownload ? 'Review the download, then generate' : `Create the workflow and run it (${shortcutLabel('mod+enter')})`}>
+            {needsDownload ? <><Download size={13} /> Get model and generate</> : <><Sparkles size={13} /> Generate</>}
+          </button>
         </div>
       </div>
     </form>
   );
 }
 
-function StarterArea({ catalog, health, busy, onStart, onReconnect, onAddNode }: Pick<StartScreenProps, 'catalog' | 'health' | 'busy' | 'onStart' | 'onReconnect' | 'onAddNode'>) {
+function StarterArea({ catalog, health, busy, guide, installed, preferences, onPreferModel, onStart, onReconnect, onAddNode }: StartScreenProps) {
   const goals = useMemo(() => starterGoals(catalog), [catalog]);
-  if (goals.length) return <PromptStarter goals={goals} busy={busy} onStart={onStart} />;
+  if (goals.length) return <PromptStarter {...{ goals, busy, guide, installed, preferences, onPreferModel, onStart }} />;
   if (health === 'connecting') return <p className="starter-status" role="status"><span className="app-spinner" /> Finding out what this computer can make</p>;
   if (health === 'error') {
     return <div className="starter-status error" role="status"><p>Graph Studio can’t reach mere.run, so it doesn’t know which nodes are available.</p>
@@ -91,7 +113,7 @@ function StartList({ title, items }: { title: string; items: { id: string; title
 
 /** What an empty canvas shows: say what to make, or pick up where you left off. */
 export function StartScreen(props: StartScreenProps): ReactElement {
-  const { projects, templates, canDropFiles, onAddNode, onOpen, onOpenProject, onLoadTemplate } = props;
+  const { examples, onExample, projects, templates, canDropFiles, onAddNode, onOpen, onOpenProject, onLoadTemplate } = props;
   const recents = useMemo(() => recentProjects(projects, 3), [projects]);
   return (
     <div className="start-screen">
@@ -103,6 +125,7 @@ export function StartScreen(props: StartScreenProps): ReactElement {
           <button className="command-button subtle" onClick={onOpen}><FolderOpen size={13} /> Open a workflow</button>
         </div>
         {canDropFiles ? <p className="start-note">You can also drop images, videos, or audio here to start from them.</p> : null}
+        <ExampleGallery examples={examples} onOpen={onExample} />
         <div className="start-lists">
           <StartList title="Recent" items={recents.map((project) => ({
             id: project.path, title: project.name, detail: `Saved ${formatRelativeTime(project.modified_at)}`, run: () => onOpenProject(project.path),

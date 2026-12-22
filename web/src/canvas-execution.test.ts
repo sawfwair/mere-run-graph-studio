@@ -11,7 +11,7 @@ describe('canvas execution', () => {
   it('decodes public structured progress and displays only reported fractions', () => {
     const event = decodeRunEvent({ node_id: 'video', type: 'node_progress', state: 'running', progress: { phase: 'generating', current: 7, total: 20, unit: 'steps' } });
     const state = nodeExecution({ ...base, events: [event] }, ['video']).video;
-    expect(state).toMatchObject({ state: 'running', phase: 'generating', fraction: 0.35, detail: '7 / 20 steps' });
+    expect(state).toMatchObject({ state: 'running', phase: 'generating', fraction: 0.35, steps: { current: 7, total: 20 } });
     expect(nodeExecution({ ...base, events: [{ ...event, progress: { phase: 'loading_model' } }] }, ['video']).video.fraction).toBeUndefined();
     expect(nodeExecution({ ...base, events: [{ ...event, progress: { fraction: 2 } }] }, ['video']).video.fraction).toBeUndefined();
     expect(nodeExecution({ ...base, events: [{ ...event, progress: 50 }] }, ['video']).video.fraction).toBeUndefined();

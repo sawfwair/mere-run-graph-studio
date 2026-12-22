@@ -129,6 +129,7 @@ function defaultForFieldType(field: CatalogField): JsonValue {
 
 export function defaultFieldValue(field: CatalogField): JsonValue | undefined {
   if (field.default !== undefined) return clone(field.default);
+  if (field.suggested !== undefined) return clone(field.suggested);
   if (field.value_schema) return defaultSchemaValue(field.value_schema);
   if (field.secret) return { $secret: '' };
   if (field.required === false) return undefined;
@@ -1029,4 +1030,16 @@ export function collectExecutorReferences(value: unknown, found = new Set<string
     Object.values(candidate).forEach((item) => collectExecutorReferences(item, found));
   }
   return found;
+}
+
+/** Set (or, with `undefined`, remove) one argument, keeping every other node as is. */
+export function setNodeArgument(graph: WorkflowGraph, nodeId: string, name: string, argument: JsonValue | undefined): WorkflowGraph {
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) => {
+      if (node.id !== nodeId) return node;
+      const { [name]: _previous, ...rest } = node.arguments;
+      return { ...node, arguments: argument === undefined ? rest : { ...rest, [name]: argument } };
+    }),
+  };
 }

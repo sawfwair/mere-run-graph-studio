@@ -14,7 +14,14 @@ versioned, but UI and integration details may still change between releases.
 ## What works
 
 - a start screen that turns a sentence into a running workflow, offering only
-  what the connected executor can make, with recent workflows and templates;
+  what the connected executor can make, with recent workflows and templates. It
+  picks a model that is installed and fits the computer, or shows the download
+  size and terms before it gets one;
+- examples to remix: finished pictures, clips, and voices, each with the prompt,
+  models, and time behind it, that open as workflows ready to change;
+- **Ask**: say what you want changed, such as "make it moodier, then animate it".
+  A text model on your own computer suggests the edits, Studio checks each one
+  against the engine's catalog, and nothing changes until you apply it;
 - familiar file handling: **Save**, **Save as**, **Open**, a warning before a
   save replaces another workflow, and a prompt before unsaved work is discarded;
 - fast canvas editing: drop a connection on empty canvas to add a node that fits,
@@ -25,7 +32,7 @@ versioned, but UI and integration details may still change between releases.
 - persistent Easy and Pro presentation modes that preserve the same graph and
   execution target while scaling from essential controls to full authoring;
 - one-click forms: the App view suggests which settings to ask for on each run,
-  shows each step as it runs, and explains failures in place;
+  shows each step and its progress as it runs, and explains failures in place;
 - Run-as-App: a run-only surface generated from a graph's inputs and outputs —
   exposed fields become a form, outputs become a results gallery, and the whole
   app is shared as one portable `.meregraph.json`;

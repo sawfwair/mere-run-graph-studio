@@ -10,7 +10,10 @@ import {
   ReactFlow,
   SelectionMode,
   useReactFlow,
+  useStoreApi,
+  useUpdateNodeInternals,
   type Connection,
+  type InternalNode,
   type Edge,
   type NodeMouseHandler,
   type OnConnectEnd,
@@ -47,21 +50,23 @@ import {
   ORDER_INPUT_HANDLE,
   ORDER_OUTPUT_HANDLE,
   referencesWithPaths,
+  setNodeArgument,
   type ReferenceLocation,
   wouldCreateDependencyCycle,
 } from '../graph';
-import { panIntoView } from '../placement';
+import { panIntoView, uncovered, viewShowing } from '../placement';
 import { bestPort, type LooseWire } from '../connections';
 import { portTypeKey, type StudioMode } from '../ui';
 import type { NodeRunPreview, NodeRunPreviewItem } from '../run-preview';
 import type { NodeExecutionState } from '../canvas-execution';
 import type { DeleteRequest, EdgeRemoval } from '../document-edits';
-import type { CatalogEntry, EditorSidecar, JsonObject, WorkflowGraph } from '../types';
+import type { CatalogEntry, EditorSidecar, JsonObject, JsonValue, WorkflowGraph } from '../types';
 import { EditorGroupNode, type EditorGroupFlowNode } from './EditorGroupNode';
 import { EditorNoteNode, type EditorNoteFlowNode } from './EditorNoteNode';
 import { GraphInputNode, type GraphInputFlowNode } from './GraphInputNode';
 import { GraphOutputNode, type GraphOutputFlowNode } from './GraphOutputNode';
 import { WorkflowNode, type WorkflowFlowNode } from './WorkflowNode';
+import { sameNodeData } from '../node-data';
 
 export const NODE_DRAG_TYPE = 'application/x-mere-studio-node';
 export const PRESET_DRAG_TYPE = 'application/x-mere-studio-preset';
@@ -120,7 +125,8 @@ interface GraphCanvasProps {
   onWireDrop: (wire: LooseWire, position: CanvasPosition) => void;
   onContextMenu: (request: CanvasMenuRequest) => void;
   /** Nodes to bring into view, such as ones just added off screen. */
-  reveal: { ids: string[] } | null;
+  /** Cards to bring into view. `changed` ones are framed beside any open panel and glow briefly. */
+  reveal: { ids: string[]; changed?: boolean } | null;
   onRevealed: () => void;
   onViewportChange: (viewport: Viewport) => void;
   onDropNode: (entry: CatalogEntry, position: CanvasPosition) => void;
@@ -191,16 +197,46 @@ function deleteRequest(nodes: readonly StudioFlowNode[], edges: readonly Edge[])
   };
 }
 
+// Workflow node data callbacks that bind only the node id and call through
+// useWorkflowNodeActions, which always reaches the latest canvas props.
+const WORKFLOW_NODE_CALLBACKS: ReadonlySet<string> = new Set([
+  'onArgumentChange', 'onPinPreview', 'onUnpinPreview', 'onSaveOutput', 'onUseOutput',
+]);
+
 function mergeDerivedNodes(current: StudioFlowNode[], derived: StudioFlowNode[]): StudioFlowNode[] {
   const previous = new Map(current.map((node) => [node.id, node]));
   return derived.map((node) => {
     const prior = previous.get(node.id);
+    if (node.type !== 'workflow' || prior?.type !== 'workflow') return { ...prior, ...node };
     // Catalog arrival can add handles without changing the card size.
     // Let React Flow measure those handles again; preserve measurements
     // for data-only updates so output events do not reobserve every node.
-    if (node.type === 'workflow' && prior?.type === 'workflow' && prior.data.entry !== node.data.entry) return node;
-    return { ...prior, ...node };
+    if (prior.data.entry !== node.data.entry) return node;
+    // Keep the card's data object when nothing it shows has changed, so the
+    // memoized card skips rendering on unrelated edits and run updates.
+    return sameNodeData(prior.data, node.data, WORKFLOW_NODE_CALLBACKS) ? { ...prior, ...node, data: prior.data } : { ...prior, ...node };
   });
+}
+
+type WorkflowNodeHandlers = Pick<GraphCanvasProps,
+  'graph' | 'onGraphChange' | 'onPinPreview' | 'onUnpinPreview' | 'onSaveOutput' | 'onUseOutput' | 'onRaceModels' | 'onInstallModel'>;
+
+/** Stable node callbacks that always reach the latest canvas props. */
+function useWorkflowNodeActions(handlers: WorkflowNodeHandlers) {
+  const latest = useRef(handlers);
+  useEffect(() => {
+    latest.current = handlers;
+  });
+  return useMemo(() => ({
+    argumentChange: (nodeId: string, name: string, argument: JsonValue | undefined) =>
+      latest.current.onGraphChange(setNodeArgument(latest.current.graph, nodeId, name, argument)),
+    pin: (nodeId: string) => latest.current.onPinPreview(nodeId),
+    unpin: (nodeId: string) => latest.current.onUnpinPreview(nodeId),
+    save: (nodeId: string, preview: NodeRunPreview, item: NodeRunPreviewItem) => latest.current.onSaveOutput(nodeId, preview, item),
+    use: (nodeId: string, preview: NodeRunPreview, item: NodeRunPreviewItem) => latest.current.onUseOutput?.(nodeId, preview, item),
+    race: (nodeId: string, models: string[]) => latest.current.onRaceModels?.(nodeId, models),
+    install: (model: string) => latest.current.onInstallModel?.(model),
+  }), []);
 }
 
 const nodeTypes = {
@@ -290,6 +326,14 @@ function wireToNode(wire: LooseWire, targetId: string, graph: WorkflowGraph, cat
   return wire.from === 'source'
     ? { source: wire.nodeId, sourceHandle: wire.handle, target: targetId, targetHandle: port.name }
     : { source: targetId, sourceHandle: port.name, target: wire.nodeId, targetHandle: wire.handle };
+}
+
+/** Marks a card that just changed without holding any state for it. */
+function glow(shell: HTMLElement | null, id: string): void {
+  shell?.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"] > *`)?.animate(
+    [{ boxShadow: '0 0 0 2px #b9f279, 0 0 34px 6px #b9f27966' }, { boxShadow: '0 0 0 2px #b9f279, 0 0 34px 6px #b9f27966', offset: 0.6 }, { boxShadow: '0 0 0 0 #b9f27900' }],
+    { duration: 2600, easing: 'ease-out' },
+  );
 }
 
 function eventPoint(event: globalThis.MouseEvent | TouchEvent): CanvasPosition {
@@ -424,6 +468,41 @@ function graphOutputEdge(name: string, reference: string, entries: EntryMap): Ed
   };
 }
 
+function lostHandleBounds(node: InternalNode): boolean {
+  return !node.hidden && Boolean(node.measured.width && node.measured.height) && !node.internals.handleBounds;
+}
+
+/**
+ * Re-measures nodes that React Flow knows the size of but whose handle bounds
+ * were dropped. React Flow forgets handle bounds whenever it receives a node
+ * without `measured`, which happens when a nodes update reaches it before the
+ * matching measurement has made it back into our state. It only measures
+ * again when a node is first shown or resized, so a card with a fixed size
+ * (graph inputs and outputs) would otherwise keep its edges hidden for good.
+ */
+function useRemeasureLostHandles(): void {
+  const store = useStoreApi();
+  const updateNodeInternals = useUpdateNodeInternals();
+  useEffect(() => {
+    let frame = 0;
+    const check = () => {
+      if (frame) return;
+      const lost = [...store.getState().nodeLookup.values()].filter(lostHandleBounds).map((node) => node.id);
+      if (!lost.length) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        updateNodeInternals(lost);
+      });
+    };
+    check();
+    const unsubscribe = store.subscribe(check);
+    return () => {
+      unsubscribe();
+      cancelAnimationFrame(frame);
+    };
+  }, [store, updateNodeInternals]);
+}
+
 export function GraphCanvas({
   graph,
   inputs,
@@ -463,6 +542,13 @@ export function GraphCanvas({
   onQuickAdd,
 }: GraphCanvasProps): ReactElement {
   const { screenToFlowPosition, flowToScreenPosition, getNode, getNodesBounds, getViewport, setViewport } = useReactFlow<StudioFlowNode>();
+  const actions = useWorkflowNodeActions({
+    graph, onGraphChange, onPinPreview, onUnpinPreview, onSaveOutput, onUseOutput, onRaceModels, onInstallModel,
+  });
+  const canUseOutput = Boolean(onUseOutput);
+  const canRaceModels = Boolean(onRaceModels);
+  const canInstallHandler = Boolean(onInstallModel);
+  useRemeasureLostHandles();
   const shellRef = useRef<HTMLDivElement>(null);
   const [fileDropActive, setFileDropActive] = useState(false);
   const opening = openingView(graph, sidecar, mode);
@@ -501,24 +587,16 @@ export function GraphCanvas({
           preview: previews[value.id],
           execution: execution[value.id],
           pinnedPreview: pinnedPreviews[value.id],
-          onPinPreview: () => onPinPreview(value.id),
-          onUnpinPreview: () => onUnpinPreview(value.id),
-          onSaveOutput: (preview, item) => onSaveOutput(value.id, preview, item),
-          onUseOutput: onUseOutput ? (preview, item) => onUseOutput(value.id, preview, item) : undefined,
+          onPinPreview: () => actions.pin(value.id),
+          onUnpinPreview: () => actions.unpin(value.id),
+          onSaveOutput: (preview, item) => actions.save(value.id, preview, item),
+          onUseOutput: canUseOutput ? (preview, item) => actions.use(value.id, preview, item) : undefined,
           artifactBlob,
           availableModels,
-          onRaceModels,
+          onRaceModels: canRaceModels ? actions.race : undefined,
           canInstallModels,
-          onInstallModel,
-          onArgumentChange: (name, argument) => {
-            const next = structuredClone(graph);
-            const node = next.nodes.find((candidate) => candidate.id === value.id);
-            if (node) {
-              if (argument === undefined) delete node.arguments[name];
-              else node.arguments[name] = argument;
-              onGraphChange(next);
-            }
-          },
+          onInstallModel: canInstallHandler ? actions.install : undefined,
+          onArgumentChange: (name, argument) => actions.argumentChange(value.id, name, argument),
         },
         ariaLabel: `Workflow node ${value.id}`,
         selected: selectedNodeIds.includes(value.id),
@@ -591,18 +669,19 @@ export function GraphCanvas({
       return [...groupNodes, ...noteNodes, ...inputNodes, ...workflowNodes, ...outputNodes];
     },
     [
+      actions,
+      canInstallHandler,
+      canRaceModels,
+      canUseOutput,
       catalog,
-      execution, pinnedPreviews, onPinPreview, onUnpinPreview, onSaveOutput, onUseOutput,
+      execution, pinnedPreviews,
       artifactBlob,
       graph,
       inputAssetBlob,
       availableModels,
-      onRaceModels,
       canInstallModels,
-      onInstallModel,
       inputs,
       mode,
-      onGraphChange,
       onSelectEditorItem,
       onSelectNodes,
       onSelectInput,
@@ -660,6 +739,13 @@ export function GraphCanvas({
       const targets = reveal.ids.filter((id) => getNode(id));
       if (!shell || !targets.length) return;
       const bounds = getNodesBounds(targets);
+      if (reveal.changed) {
+        const panel = window.document.querySelector('.ask-panel')?.getBoundingClientRect();
+        void setViewport(viewShowing(bounds, uncovered(shell, panel), getViewport().zoom), { duration: 320 });
+        targets.forEach((id) => glow(shellRef.current, id));
+        onRevealed();
+        return;
+      }
       const first = flowToScreenPosition({ x: bounds.x, y: bounds.y });
       const last = flowToScreenPosition({ x: bounds.x + bounds.width, y: bounds.y + bounds.height });
       const x = panIntoView(first.x, last.x, shell.left, shell.right);

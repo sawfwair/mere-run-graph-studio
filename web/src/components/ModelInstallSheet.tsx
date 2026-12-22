@@ -1,12 +1,18 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, CheckCircle2, Cpu, Download, FileText, HardDrive, Loader2, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Cpu, Download, HardDrive, Loader2, X } from 'lucide-react';
 
+import type { ModelProfile } from '../model-guide';
 import { formatBytes, pullFraction, summarizeModelPreflight, type ModelPreflightSummary } from '../model-install';
 import type { CommandDocument, ModelPull } from '../types';
 
 export interface ModelInstallSheetProps {
   model: string;
+  title: string;
+  /** What the model is for, and its size when the preflight cannot say yet. */
+  profile: ModelProfile | undefined;
+  /** A run starts by itself once this model is installed. */
+  runsNext: boolean;
   scope: 'local' | 'cloud';
   /** Preflight document, or null while it is still loading. */
   preflight: CommandDocument | null;
@@ -74,49 +80,62 @@ function InstallProgress({ pull }: { pull: ModelPull }): ReactElement {
   );
 }
 
-function PreflightSummary({ summary, choice, onChoice }: {
+interface ChoiceProps {
   summary: ModelPreflightSummary;
   choice: InstallChoice;
   onChoice: (choice: InstallChoice) => void;
-}): ReactElement {
+}
+
+function TermsChoice({ summary, choice, onChoice }: ChoiceProps): ReactElement | null {
+  if (!summary.usageTerms.length) return null;
+  return (
+    <label className="model-install-check">
+      <input type="checkbox" checked={choice.acceptLicense} onChange={(event) => onChoice({ ...choice, acceptLicense: event.target.checked })} />
+      <span>
+        I have read and accept this model’s terms:
+        {summary.usageTerms.map((term) => (
+          <Fragment key={term.text}> {term.text}{term.url ? <small className="model-install-terms-url">{term.url}</small> : null}</Fragment>
+        ))}
+      </span>
+    </label>
+  );
+}
+
+function HardwareChoice({ summary, choice, onChoice }: ChoiceProps): ReactElement | null {
+  if (summary.supported) return null;
+  return (
+    <label className="model-install-check">
+      <input type="checkbox" checked={choice.allowUnsupported} onChange={(event) => onChoice({ ...choice, allowUnsupported: event.target.checked })} />
+      <span>Install it even though it isn’t verified on this hardware.</span>
+    </label>
+  );
+}
+
+function PreflightSummary({ summary, profile, choice, onChoice }: ChoiceProps & { profile: ModelProfile | undefined }): ReactElement {
+  // The engine's own summary counts downloads and blockers; the model's says what it is for.
+  const about = summary.cloud ? summary.summary : profile?.summary;
+  const downloadBytes = summary.downloadBytes ?? profile?.downloadBytes ?? null;
   return (
     <div className="model-install-body">
-      {summary.summary ? <p className="model-install-summary">{summary.summary}</p> : null}
+      {about ? <p className="model-install-summary">{about}</p> : null}
       {summary.installed ? <p className="model-install-summary"><CheckCircle2 size={14} /> Model installed.</p> : null}
       <div className="model-install-facts">
-        {summary.downloadBytes !== null ? <span className="model-install-fact"><Download size={13} /> {formatBytes(summary.downloadBytes)} download</span> : null}
+        {downloadBytes ? <span className="model-install-fact"><Download size={13} /> {formatBytes(downloadBytes)} download</span> : null}
         {summary.availableBytes !== null ? <span className="model-install-fact"><HardDrive size={13} /> {formatBytes(summary.availableBytes)} free</span> : null}
       </div>
       {summary.blockers.map((blocker) => (
         <p className="model-install-blocker" key={blocker}><AlertTriangle size={14} /> {blocker}</p>
       ))}
       {summary.notes.map((note) => <p className="model-install-note" key={note}>{note}</p>)}
-      {summary.usageTerms.length ? (
-        <label className="model-install-check">
-          <input
-            type="checkbox"
-            checked={choice.acceptLicense}
-            onChange={(event) => onChoice({ ...choice, acceptLicense: event.target.checked })}
-          />
-          <span><FileText size={13} /> I accept the model’s usage terms: {summary.usageTerms.join('; ')}</span>
-        </label>
-      ) : null}
-      {!summary.supported ? (
-        <label className="model-install-check">
-          <input
-            type="checkbox"
-            checked={choice.allowUnsupported}
-            onChange={(event) => onChoice({ ...choice, allowUnsupported: event.target.checked })}
-          />
-          <span><ShieldAlert size={13} /> Install this model even though it is not verified for this hardware.</span>
-        </label>
-      ) : null}
+      <TermsChoice summary={summary} choice={choice} onChoice={onChoice} />
+      <HardwareChoice summary={summary} choice={choice} onChoice={onChoice} />
     </div>
   );
 }
 
-function InstallBody({ model, pull, preflightError, summary, choice, onChoice }: {
-  model: string;
+function InstallBody({ title, profile, pull, preflightError, summary, choice, onChoice }: {
+  title: string;
+  profile: ModelProfile | undefined;
   pull: ModelPull | null;
   preflightError: string | null;
   summary: ModelPreflightSummary | null;
@@ -125,8 +144,8 @@ function InstallBody({ model, pull, preflightError, summary, choice, onChoice }:
 }): ReactElement {
   if (pull) return <InstallProgress pull={pull} />;
   if (preflightError) return <div className="model-install-body"><p className="model-install-blocker"><AlertTriangle size={14} /> {preflightError}</p></div>;
-  if (!summary) return <div className="model-install-body loading"><Loader2 size={18} className="spin" /> <span>Checking {model}</span></div>;
-  return <PreflightSummary summary={summary} choice={choice} onChoice={onChoice} />;
+  if (!summary) return <div className="model-install-body loading"><Loader2 size={18} className="spin" /> <span>Checking {title}</span></div>;
+  return <PreflightSummary summary={summary} profile={profile} choice={choice} onChoice={onChoice} />;
 }
 
 function confirmTitle(model: string, termsUnmet: boolean, hardBlocked: boolean): string {
@@ -155,11 +174,16 @@ function InstallActions({ model, pull, installing, starting, disabled, termsUnme
       <button className="command-button" onClick={onClose}>Done</button>
     </footer>;
   }
-  if (installing) return <footer className="model-install-actions"><span className="model-install-hint">Wait for the installation to finish.</span></footer>;
+  if (installing) {
+    return <footer className="model-install-actions">
+      <span className="model-install-hint">You can keep working while this downloads.</span>
+      <button className="command-button" onClick={onClose}>Continue in background</button>
+    </footer>;
+  }
   return <footer className="model-install-actions">
     <button className="command-button subtle" onClick={onClose} disabled={starting}>Cancel</button>
     <button
-      className="command-button"
+      className="command-button primary"
       onClick={() => onConfirm(choice)}
       disabled={disabled}
       title={confirmTitle(model, termsUnmet, hardBlocked)}
@@ -182,7 +206,7 @@ function installDisabled(
 function installGuards(summary: ModelPreflightSummary | null, choice: InstallChoice, starting: boolean) {
   const termsUnmet = Boolean(summary?.usageTerms.length) && !choice.acceptLicense;
   const unsupportedBlocked = Boolean(summary && !summary.supported && !choice.allowUnsupported);
-  const hardBlocked = Boolean(summary && summary.blocked && !choice.allowUnsupported);
+  const hardBlocked = Boolean(summary?.blocked);
   return {
     termsUnmet,
     hardBlocked,
@@ -191,7 +215,7 @@ function installGuards(summary: ModelPreflightSummary | null, choice: InstallCho
 }
 
 export function ModelInstallSheet(props: ModelInstallSheetProps): ReactElement {
-  const { model, scope, preflight, preflightError, pull, starting, onConfirm, onClose } = props;
+  const { model, title, profile, runsNext, scope, preflight, preflightError, pull, starting, onConfirm, onClose } = props;
   const summary = useMemo(
     () => (preflight ? summarizeModelPreflight(model, preflight) : null),
     [model, preflight],
@@ -200,15 +224,13 @@ export function ModelInstallSheet(props: ModelInstallSheetProps): ReactElement {
   const [allowUnsupported, setAllowUnsupported] = useState(false);
 
   const installing = pull !== null && ACTIVE_STATES.has(pull.state);
-  const closable = !installing;
-
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && closable) onClose();
+      if (event.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [closable, onClose]);
+  }, [onClose]);
 
   const choice = { acceptLicense, allowUnsupported };
   const guards = installGuards(summary, choice, starting);
@@ -222,29 +244,29 @@ export function ModelInstallSheet(props: ModelInstallSheetProps): ReactElement {
       className="model-install-scrim"
       role="dialog"
       aria-modal="true"
-      aria-label={`Install ${model}`}
-      onMouseDown={() => { if (closable) onClose(); }}
+      aria-label={`Install ${title}`}
+      onMouseDown={onClose}
     >
       <div className="model-install-sheet" onMouseDown={(event) => event.stopPropagation()}>
         <header className="model-install-head">
           <span className="model-install-badge"><Cpu size={16} /></span>
           <div className="model-install-title">
-            <strong>{model}</strong>
-            <small>{scope === 'cloud' ? 'Install on your fleet' : 'Install on this machine'}</small>
+            <strong>{title}</strong>
+            <small>{title === model ? '' : `${model} · `}{scope === 'cloud' ? 'Install on your fleet' : 'Install on this computer'}</small>
           </div>
-          {closable ? (
-            <button className="icon-button small" onClick={onClose} aria-label="Close model installation"><X size={16} /></button>
-          ) : null}
+          <button className="icon-button small" onClick={onClose} aria-label="Close model installation"><X size={16} /></button>
         </header>
 
         <InstallBody
-          model={model}
+          title={title}
+          profile={profile}
           pull={pull}
           preflightError={preflightError}
           summary={summary}
           choice={choice}
           onChoice={setChoice}
         />
+        {runsNext && pull?.state !== 'failed' ? <p className="model-install-next">Your workflow starts as soon as this is installed.</p> : null}
         <InstallActions
           model={model}
           pull={pull}

@@ -212,6 +212,11 @@ export interface StudioRuntime {
   catalog(): Promise<CommandDocument<{ nodes: CatalogEntry[] }>>;
   executors(): Promise<CommandDocument<JsonValue>>;
   models(): Promise<CommandDocument<JsonValue>>;
+  /** What each model can do. Absent where the runtime cannot say. */
+  modelCapabilities?(): Promise<CommandDocument<JsonValue>>;
+  /** Asks an installed text model on this computer. Absent where there is none to ask. */
+  ask?(request: { model: string; system: string; prompt: string }): Promise<{ cancelled: boolean; reply: string }>;
+  cancelAsk?(): Promise<void>;
   probeExecutor(reference: string): Promise<CommandDocument<JsonValue>>;
   projects(): Promise<{ projects: ProjectSummary[] }>;
   loadProject(path: string): Promise<StudioProject>;
@@ -324,8 +329,23 @@ export class NativeRuntime implements StudioRuntime {
     return invokeDecoded('studio_models', decodeJsonCommand);
   }
 
+  modelCapabilities(): Promise<CommandDocument<JsonValue>> {
+    return invokeDecoded('studio_model_capabilities', decodeJsonCommand);
+  }
+
+  ask(request: { model: string; system: string; prompt: string }): Promise<{ cancelled: boolean; reply: string }> {
+    return invokeDecoded('studio_ask', (value, path) => {
+      const answer = recordValue(value, path);
+      return { cancelled: booleanValue(answer.cancelled, `${path}.cancelled`), reply: stringValue(answer.reply, `${path}.reply`) };
+    }, { request });
+  }
+
+  async cancelAsk(): Promise<void> {
+    await invoke('studio_cancel_ask');
+  }
+
   probeExecutor(reference: string): Promise<CommandDocument<JsonValue>> {
-    return invokeDecoded('studio_executor_probe', decodeJsonCommand, { text: reference });
+    return invokeDecoded('studio_executor_probe', decodeJsonCommand, { value: reference });
   }
 
   projects(): Promise<{ projects: ProjectSummary[] }> {
@@ -385,19 +405,8 @@ export class NativeRuntime implements StudioRuntime {
     return invokeDecoded('studio_inspect_run', decodeStudioRun, { value: id });
   }
 
-  async watchRun(id: string, onRun: (run: StudioRun) => void, signal: AbortSignal): Promise<void> {
-    while (!signal.aborted) {
-      const run = await this.inspectRun(id);
-      onRun(run);
-      if (['finished', 'failed', 'cancelled'].includes(run.state)) return;
-      await new Promise<void>((resolve) => {
-        const timeout = window.setTimeout(resolve, 350);
-        signal.addEventListener('abort', () => {
-          window.clearTimeout(timeout);
-          resolve();
-        }, { once: true });
-      });
-    }
+  watchRun(id: string, onRun: (run: StudioRun) => void, signal: AbortSignal): Promise<void> {
+    return pollRun(() => this.inspectRun(id), onRun, signal, { fastMs: 350, slowMs: 2000 });
   }
 
   cancelRun(id: string): Promise<StudioRun> {
@@ -498,6 +507,48 @@ export class NativeRuntime implements StudioRuntime {
 
   watchModelPull(model: string, onPull: (pull: ModelPull) => void, signal: AbortSignal): Promise<void> {
     return pollModelPull((id) => this.inspectModelPull(id), model, onPull, signal);
+  }
+}
+
+const RUN_TERMINAL = new Set(['finished', 'failed', 'cancelled']);
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timeout = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => {
+      clearTimeout(timeout);
+      resolve();
+    }, { once: true });
+  });
+}
+
+/**
+ * Shared poll loop for an active run. Each poll re-reads the whole run, so
+ * `onRun` is called only when the run actually changed: an unchanged poll
+ * must not re-render the app. Polling starts at `fastMs` and slows toward
+ * `slowMs` while nothing changes, returning to `fastMs` on the next change.
+ */
+export async function pollRun(
+  inspect: () => Promise<StudioRun>,
+  onRun: (run: StudioRun) => void,
+  signal: AbortSignal,
+  { fastMs, slowMs }: { fastMs: number; slowMs: number },
+): Promise<void> {
+  let previous = '';
+  let delay = fastMs;
+  while (!signal.aborted) {
+    const run = await inspect();
+    if (signal.aborted) return;
+    const snapshot = JSON.stringify(run);
+    if (snapshot !== previous) {
+      previous = snapshot;
+      delay = fastMs;
+      onRun(run);
+    } else {
+      delay = Math.min(slowMs, Math.round(delay * 1.5));
+    }
+    if (RUN_TERMINAL.has(run.state)) return;
+    await pause(delay, signal);
   }
 }
 

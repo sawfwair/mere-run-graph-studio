@@ -25,6 +25,8 @@ function secure(response: Response, env: Env): Response {
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
+    // Finished videos and audio play from memory.
+    "media-src 'self' blob:",
     "connect-src 'self'",
     "font-src 'self' data:",
     "object-src 'none'",

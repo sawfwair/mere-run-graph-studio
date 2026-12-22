@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { verifyEditing } from './editing-checks.mjs';
+import { verifyTextSizes } from './text-checks.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const outDir = process.env.HARNESS_OUT ?? resolve(here, 'shots');
@@ -103,7 +104,7 @@ async function openAdvancedOptions() {
 async function verifyInstalledModelPickers() {
   await openAdvancedOptions();
   const imageModel = page.locator('.inspector-body').getByRole('combobox', { name: 'Model' });
-  if (await imageModel.locator('option[value="image-krea2-raw"]').count() !== 1 ||
+  if (await imageModel.locator('option[value="image-flux3-klein"]').count() !== 1 ||
     await imageModel.locator('option[value="video-ltx23-av-mlx"]').count() !== 0) {
     throw new Error('Image model picker did not use installed image models');
   }
@@ -112,7 +113,7 @@ async function verifyInstalledModelPickers() {
   await openAdvancedOptions();
   const videoModel = page.locator('.inspector-body').getByRole('combobox', { name: 'Model' });
   if (await videoModel.locator('option[value="video-ltx23-av-mlx"]').count() !== 1 ||
-    await videoModel.locator('option[value="image-krea2-raw"]').count() !== 0) {
+    await videoModel.locator('option[value="image-flux3-klein"]').count() !== 0) {
     throw new Error('Video model picker did not use installed video models');
   }
   await videoModel.selectOption('video-ltx23-av-mlx');
@@ -169,7 +170,10 @@ async function verifyLibraryAndOutline() {
   await page.getByRole('button', { name: 'Back to workflow' }).click();
   await page.locator('.workflow-outline').waitFor();
   await page.locator('.category-filters').getByRole('button', { name: 'Image', exact: true }).click();
-  if (await page.locator('.catalog-item').count() !== 2) throw new Error('Image category should show two nodes');
+  const imageNodes = await page.locator('.catalog-item').allTextContents();
+  if (!imageNodes.some((text) => text.includes('Generate image')) || imageNodes.some((text) => text.includes('Generate video'))) {
+    throw new Error('Image category should show image nodes only');
+  }
   await page.getByRole('textbox', { name: 'Search nodes' }).fill('no-such-node');
   await page.getByText('No matching nodes. Try another search or category.').waitFor();
   await page.getByRole('textbox', { name: 'Search nodes' }).fill('');
@@ -224,22 +228,34 @@ async function verifyNodePromptEditing() {
   console.log('✓ inline prompt editing, undo, connected values, and previous-run labeling');
 }
 
+const nextStage = () => page.evaluate(() => window.dispatchEvent(new Event('harness:next-stage')));
+
+/** Takes a held run from its first stage to its end. */
+async function finishFailingRun() {
+  await page.locator('.react-flow__node-workflow[data-id="render"]').getByRole('progressbar').waitFor();
+  await nextStage();
+  await page.locator('.react-flow__node-workflow[data-id="clip"] .progress-text').waitFor();
+  await nextStage();
+  await page.locator('.canvas-run-summary strong').filter({ hasText: 'Failed' }).waitFor();
+}
+
 async function verifyLiveCanvas() {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto(`${base}/?live=failed`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/?live=failed&hold=1`, { waitUntil: 'networkidle' });
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   const render = page.locator('.react-flow__node-workflow[data-id="render"]');
   const clip = page.locator('.react-flow__node-workflow[data-id="clip"]');
-  await render.getByRole('progressbar', { name: 'Reported inference progress' }).waitFor();
+  await render.getByRole('progressbar', { name: 'Step progress' }).waitFor();
   if (await page.getByRole('tab', { name: 'Canvas', exact: true }).getAttribute('aria-selected') !== 'true') throw Error('Starting a workflow must stay on the canvas');
   await render.locator('.canvas-run-preview img').waitFor();
   await render.getByText('Intermediate preview', { exact: true }).waitFor();
   if (await render.getByRole('button', { name: 'Pin output', exact: true }).count()) throw Error('Intermediate previews must not be pinnable final outputs');
   await page.screenshot({ path: resolve(outDir, 'live-running.png') });
-  await render.locator('.canvas-run-preview img').waitFor();
-  await clip.locator('.node-execution-phase').filter({ hasText: 'encoding' }).waitFor();
-  if (await clip.getByRole('progressbar').count()) throw Error('A phase without numeric progress must not display a percentage');
+  await nextStage();
+  await clip.locator('.progress-text').filter({ hasText: 'Loading the model' }).waitFor();
+  if (await clip.locator('progress[value]').count()) throw Error('A phase without numeric progress must not display a percentage');
   await page.screenshot({ path: resolve(outDir, 'live-upstream-output.png') });
+  await nextStage();
   await page.locator('.canvas-run-summary strong').filter({ hasText: 'Failed' }).waitFor();
   if (!await render.locator('.canvas-run-preview img').isVisible()) throw Error('Downstream failure must preserve upstream media');
   await render.getByRole('button', { name: 'Pin output', exact: true }).click();
@@ -247,7 +263,7 @@ async function verifyLiveCanvas() {
   await page.getByRole('textbox', { name: 'Prompt for render', exact: true }).fill('A blue car at dusk');
   await render.locator('.output-caption').filter({ hasText: 'Previous run' }).waitFor();
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await page.locator('.canvas-run-summary strong').filter({ hasText: 'Failed' }).waitFor();
+  await finishFailingRun();
   await render.getByRole('button', { name: 'Compare outputs', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Compare outputs', exact: true });
   await dialog.locator('img').first().waitFor();
@@ -270,11 +286,11 @@ async function verifyLiveCanvas() {
 
 async function verifyLiveRecovery() {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto(`${base}/?live=faults`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/?live=faults&hold=1`, { waitUntil: 'networkidle' });
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await page.getByText('Updates disconnected.', { exact: false }).waitFor();
   await page.getByRole('button', { name: 'Reconnect', exact: true }).click();
-  await page.getByRole('progressbar', { name: 'Reported inference progress' }).waitFor();
+  await page.getByRole('progressbar', { name: 'Step progress' }).waitFor();
   await page.getByRole('button', { name: 'Cancel run', exact: true }).click();
   await page.getByText('Cancellation failed.', { exact: false }).waitFor();
   await page.getByRole('button', { name: 'Cancel run', exact: true }).click();
@@ -284,12 +300,11 @@ async function verifyLiveRecovery() {
 
 async function verifyCreativeLoop() {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto(`${base}/?live=failed&mode=pro`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/?live=failed&mode=pro&hold=1`, { waitUntil: 'networkidle' });
   const render = page.locator('.react-flow__node-workflow[data-id="render"]');
   for (let index = 0; index < 2; index++) {
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await render.getByRole('progressbar').waitFor();
-    await page.locator('.canvas-run-summary strong').filter({ hasText: 'Failed' }).waitFor();
+    await finishFailingRun();
     await render.getByRole('button', { name: 'Save to board', exact: true }).click();
   }
   await page.getByRole('tab', { name: /^Board/ }).click();
@@ -567,7 +582,7 @@ async function captureStates() {
   await captureLanding(page);
 }
 
-await Promise.all([verifyWorkspace(), verifyEditing(await newPage(), base, outDir), captureStates()]);
+await Promise.all([verifyWorkspace(), verifyEditing(await newPage(), base, outDir), captureStates(), verifyTextSizes(browser, base)]);
 
 if (browserErrors.length) throw new Error(`Browser errors:\n${browserErrors.join('\n')}`);
 

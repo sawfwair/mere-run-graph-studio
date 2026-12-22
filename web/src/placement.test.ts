@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createSidecar, EDITOR_COLUMN_SPACING, EDITOR_ROW_SPACING } from './graph';
-import { freePosition, nextNodePosition, panIntoView } from './placement';
+import { freePosition, nextNodePosition, panIntoView, uncovered, viewShowing } from './placement';
 
 const sidecar = (nodes: Record<string, { x: number; y: number }>) => ({ ...createSidecar(), nodes });
 
@@ -44,5 +44,24 @@ describe('panIntoView', () => {
 
   it('shows the start of something larger than the view', () => {
     expect(panIntoView(300, 2000, 0, 1000, 50)).toBe(-250);
+  });
+});
+
+describe('showing what changed', () => {
+  const canvas = { left: 100, top: 50, right: 1100, bottom: 850 };
+
+  it('uses the room beside a side panel or above a bottom sheet', () => {
+    expect(uncovered(canvas, undefined)).toEqual({ left: 0, top: 0, right: 1000, bottom: 800 });
+    expect(uncovered(canvas, { left: 700, top: 60, right: 1090, bottom: 500 })).toMatchObject({ right: 600, bottom: 800 });
+    expect(uncovered({ left: 0, top: 200, right: 390, bottom: 800 }, { left: 0, top: 500, right: 390, bottom: 840 })).toMatchObject({ right: 390, bottom: 300 });
+  });
+
+  it('centres the changed cards and zooms out only when they do not fit', () => {
+    const area = { left: 0, top: 0, right: 600, bottom: 800 };
+    const near = viewShowing({ x: 1000, y: 0, width: 200, height: 200 }, area, 1);
+    expect(near).toEqual({ x: -800, y: 300, zoom: 1 });
+    const wide = viewShowing({ x: 0, y: 0, width: 1056, height: 200 }, area, 1);
+    expect(wide.zoom).toBeCloseTo(0.5);
+    expect(wide.x).toBeCloseTo(36);
   });
 });

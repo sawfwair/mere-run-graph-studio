@@ -37,8 +37,8 @@ if (params.get('empty') === '1') {
   set('mere.graph-studio.recovery.v1', JSON.stringify(project));
 }
 
-const mock = createMockRuntime(params.has('example'), params.has('template'), params.has('controls'));
-const timeline = params.has('live') ? liveRuntime(mock, params.get('live') === 'failed', params.get('live') === 'faults') : mock;
+const mock = createMockRuntime(params.has('example'), params.has('template'), params.has('controls'), params.has('local'));
+const timeline = params.has('live') ? liveRuntime(mock, { fail: params.get('live') === 'failed', faults: params.get('live') === 'faults', hold: params.has('hold') }) : mock;
 const runtime = params.has('sharing') ? new SharingRuntime(timeline) : timeline;
 const desktopStatus: DesktopStatus = {
   app_version: '0.3.0', platform: 'macos', architecture: 'arm64',

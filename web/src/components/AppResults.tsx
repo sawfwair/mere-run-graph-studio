@@ -9,7 +9,7 @@ import type { NodeRunPreviewItem } from '../run-preview';
 import type { CatalogEntry, RunArtifact, StudioRun, WorkflowGraph } from '../types';
 import { formatRelativeTime, friendlyLabel } from '../ui';
 import { mediaKey, useObjectUrl } from '../use-object-url';
-import { ElapsedTime, RunStateIcon } from './CanvasRunBar';
+import { ElapsedTime, ProgressLine, ProgressText, RunStateIcon } from './CanvasRunBar';
 
 export interface AppVariation {
   label: string;
@@ -158,8 +158,8 @@ function RunSteps({ run, names }: { run: StudioRun; names: StepNames }) {
       {steps.map(({ nodeId, step, name }) => (
         <li key={nodeId} className={`execution-${step.state}`}>
           <RunStateIcon state={step.state} /><span>{name}</span>
-          {step.fraction !== undefined && runActive(step.state) ? <progress aria-label={`${name} progress`} max={1} value={step.fraction} /> : null}
-          <small>{runActive(step.state) && step.phase ? step.phase.replaceAll('_', ' ') : runStateLabel(step.state)}</small>
+          <small>{runActive(step.state) && step.phase ? <ProgressText execution={step} /> : runStateLabel(step.state)}</small>
+          <ProgressLine execution={step} label={`${name} progress`} />
         </li>
       ))}
     </ol>

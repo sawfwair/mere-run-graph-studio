@@ -4,7 +4,7 @@ import type { StudioMode, StudioView } from './ui';
 // about text fields and views can be tested.
 
 export type ShortcutCommand =
-  | 'palette' | 'save' | 'saveAs' | 'open' | 'run' | 'undo' | 'redo'
+  | 'palette' | 'ask' | 'save' | 'saveAs' | 'open' | 'run' | 'undo' | 'redo'
   | 'copy' | 'cut' | 'paste' | 'duplicate' | 'selectAll';
 
 export interface KeyPress {
@@ -19,7 +19,7 @@ export interface KeyPress {
 }
 
 const EVERYWHERE: Partial<Record<string, ShortcutCommand>> = {
-  k: 'palette', s: 'save', 'shift+s': 'saveAs', o: 'open', enter: 'run',
+  k: 'palette', j: 'ask', s: 'save', 'shift+s': 'saveAs', o: 'open', enter: 'run',
 };
 // Text fields have their own undo and clipboard.
 const OUTSIDE_TEXT: Partial<Record<string, ShortcutCommand>> = { z: 'undo', 'shift+z': 'redo' };

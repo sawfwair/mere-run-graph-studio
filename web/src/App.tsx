@@ -40,6 +40,7 @@ import { ModelInstallSheet } from './components/ModelInstallSheet';
 import { appSetup, applyAppSetup, buildVariationInputs, variationValues, type VariationCandidate } from './app-mode';
 import { copyNodes, PASTE_OFFSET, pasteNodes, type GraphFragment } from './clipboard';
 import { connectSuggestion, exposeArgument, exposeResult, wireField, wireSuggestions, type LooseWire } from './connections';
+import { currentModelId, EMPTY_GUIDE, modelTitle, parseModelGuide, withSuggestedModels, type ModelGuide } from './model-guide';
 import { buildModelVariants, executorsWithModel, missingModels, parseInstalledModels, parseInstalledModelsByExecutor, parseLocalModelInventory } from './models';
 import { CloudLanding } from './components/CloudLanding';
 import { CommandPalette, type PaletteGroup } from './components/CommandPalette';
@@ -90,7 +91,8 @@ import {
   renameNode,
   saveEditorSelection,
 } from './graph';
-import { loadRecoveredDocument, useDocumentHistory } from './history';
+import { discardRecovery, loadRecoveredDocument, useDocumentHistory } from './history';
+import { closeWindow, useCloseGuard } from './use-close-guard';
 import {
   addAssetInputs,
   deleteElements,
@@ -107,16 +109,23 @@ import { saveBlob } from './media';
 import { freePosition, nextNodePosition } from './placement';
 import { isApplePlatform, shortcutLabel } from './platform';
 import { isBlankDocument, projectSlug } from './project-paths';
-import { readinessIssues, runBlockers, type ReadinessIssue } from './readiness';
+import { readinessIssues, runBlockers, withFixes, type ReadinessIssue } from './readiness';
 import { shortcutCommand, shortcutView, type ShortcutCommand } from './shortcuts';
 import { buildStarter, type StarterGoal } from './starters';
 import { useDocumentGuard } from './use-document-guard';
 import { useToasts, type PushToast } from './use-toasts';
 import { useCanvasRun } from './use-canvas-run';
+import { useModelInstalls, type ModelInstalls } from './use-model-installs';
+import { ModelGuideContext, useModelPreferences } from './use-models';
 import { prettyJson, useDraft } from './use-draft';
 import { removeBoardOutput, saveBoardOutput } from './creative-board';
 import { capturePreset, insertPreset, loadPresetLibrary, storePresetLibrary, type SavedPreset } from './presets';
 import type { NodeRunPreview, NodeRunPreviewItem } from './run-preview';
+import { askIdeas, type AskProposal } from './ask';
+import { ASK_PREFERENCE, useAsk } from './use-ask';
+import { AskPanel } from './components/AskPanel';
+import { ExampleDialog } from './components/Gallery';
+import { availableExamples, buildExample, type GalleryExample } from './gallery';
 import { CanvasRunBar } from './components/CanvasRunBar';
 import { decodeJsonObject, decodeWorkflowGraph, parseJsonValue, recordValue } from './decode';
 import {
@@ -135,7 +144,6 @@ import type {
   EditorSidecar,
   JsonObject,
   JsonValue,
-  ModelPull,
   ProjectSummary,
   StudioDocument,
   StudioRun,
@@ -151,6 +159,34 @@ const EMPTY_MODELS: string[] = [];
 
 function readModelInventory(runtime: StudioRuntime): Promise<CommandDocument<JsonValue> | null> {
   return runtime.executionScope === 'cloud' ? Promise.resolve(null) : runtime.models().catch(() => null);
+}
+
+/** What a target has installed, or null until any inventory has arrived. */
+function reportedModels(available: readonly string[], onTarget: string[] | undefined): string[] | null {
+  return available.length && onTarget ? onTarget : null;
+}
+
+/** Asking needs a text model on this computer, a workflow to change, and a view that shows the change. */
+function canAskHere(runtime: StudioRuntime, graph: WorkflowGraph, view: StudioView): boolean {
+  return runtime.ask !== undefined && graph.nodes.length > 0 && (view === 'canvas' || view === 'app');
+}
+
+/** The target that model installs go to. */
+function homeTarget(runtime: StudioRuntime): string {
+  return runtime.executionScope === 'cloud' ? 'relay:fleet' : 'local';
+}
+
+/** Everywhere a workflow can run, best default first. */
+function executorTargets(executorDocument: CommandDocument<JsonValue>, cloud: boolean): string[] {
+  const references = collectExecutorReferences(commandPayload(executorDocument));
+  if (!cloud) return ['local', ...references];
+  return references.size ? [...references] : ['relay:fleet'];
+}
+
+/** Best effort: without it, pickers fall back to model names. */
+function readModelGuide(runtime: StudioRuntime): Promise<ModelGuide> {
+  return runtime.modelCapabilities?.().then((document) => parseModelGuide(commandPayload(document) ?? undefined)).catch(() => EMPTY_GUIDE)
+    ?? Promise.resolve(EMPTY_GUIDE);
 }
 
 function installedModelSets(
@@ -310,26 +346,24 @@ function findModelRoute(
   return null;
 }
 
-function failedModelPull(model: string, error: unknown): ModelPull {
-  return {
-    model,
-    state: 'failed',
-    percent: null,
-    received_bytes: null,
-    total_bytes: null,
-    detail: error instanceof Error ? error.message : String(error),
-    install_path: null,
-    stderr: '',
-    updated_at: new Date().toISOString(),
-  };
-}
-
 function viewTabClass(view: StudioView, target: StudioView, base = ''): string {
   return `${base}${view === target ? ' active' : ''}`.trim();
 }
 
 // Exported so the visual harness (web/harness) can mount the real editor shell
 // against a mock runtime. Not otherwise used outside this module.
+function InstallSheet({ installs, guide, runsNext, scope, onClose }: {
+  installs: ModelInstalls;
+  guide: ModelGuide;
+  runsNext: boolean;
+  scope: StudioRuntime['executionScope'];
+  onClose: () => void;
+}) {
+  if (!installs.sheet) return null;
+  return <ModelInstallSheet {...installs.sheet} {...{ runsNext, onClose }}
+    title={modelTitle(guide, installs.sheet.model)} profile={guide.profiles.get(currentModelId(guide, installs.sheet.model))} scope={scope === 'cloud' ? 'cloud' : 'local'} onConfirm={installs.confirm} />;
+}
+
 export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   runtime: StudioRuntime;
   onOpenSettings?: () => void;
@@ -371,7 +405,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   useEffect(() => writeFlag('mere-studio-left-collapsed', leftCollapsed), [leftCollapsed]);
   useEffect(() => writeFlag('mere-studio-right-collapsed', rightCollapsed), [rightCollapsed]);
   useEffect(() => writeFlag('mere-studio-canvas-focus', focusCanvas), [focusCanvas]);
-  const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
+  const [engineCatalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [executors, setExecutors] = useState(['local']);
   const [executor, setExecutor] = useState('local');
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
@@ -401,6 +435,8 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   const [diagnosticTitle, setDiagnosticTitle] = useState('Ready');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
+  const [example, setExample] = useState<GalleryExample | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteScope, setPaletteScope] = useState<PaletteScope>('all');
   const palettePosition = useRef<CanvasPosition | null>(null);
@@ -408,7 +444,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   const [looseWire, setLooseWire] = useState<{ wire: LooseWire; at: CanvasPosition } | null>(null);
   const [canvasMenu, setCanvasMenu] = useState<CanvasMenuRequest | null>(null);
   const [clipboard, setClipboard] = useState<{ fragment: GraphFragment; pastes: number } | null>(null);
-  const [reveal, setReveal] = useState<{ ids: string[] } | null>(null);
+  const [reveal, setReveal] = useState<{ ids: string[]; changed?: boolean } | null>(null);
   // Remounts the canvas so an opened document starts from its own saved view.
   const [documentRevision, setDocumentRevision] = useState(0);
   const flowStore = useStoreApi();
@@ -430,11 +466,11 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [installedByExecutor, setInstalledByExecutor] = useState<Record<string, string[]>>({});
   const [appRunId, setAppRunId] = useState<string | null>(null);
-  const [installModel, setInstallModel] = useState<string | null>(null);
-  const [installPreflight, setInstallPreflight] = useState<CommandDocument<JsonValue> | null>(null);
-  const [installPreflightError, setInstallPreflightError] = useState<string | null>(null);
-  const [installPull, setInstallPull] = useState<ModelPull | null>(null);
-  const [installStarting, setInstallStarting] = useState(false);
+  const [guide, setGuide] = useState<ModelGuide>(EMPTY_GUIDE);
+  const { preferences: modelPreferences, preferModel } = useModelPreferences();
+  // Set when a run is waiting for its model to finish installing.
+  const [runWhenInstalled, setRunWhenInstalled] = useState(false);
+  const afterInstall = useRef<(installed: string[]) => void>(() => {});
   const [preflightDocument, setPreflightDocument] = useState<CommandDocument<JsonValue> | null>(null);
   const [preflightComparisons, setPreflightComparisons] = useState<{
     executor: string;
@@ -493,12 +529,23 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     setVariations([]);
     setVariationField(null);
     setAppRunId(null);
+    setRunWhenInstalled(false);
     setDocumentRevision((current) => current + 1);
     setView((current) => options.view ?? (current === 'app' ? 'app' : 'canvas'));
   }, [clearSelection, replaceDocument, resetCanvasRun]);
 
+  // Models installed on the selected target, or null until it reports them. They
+  // scope every model picker to the place the workflow will actually run.
+  const targetModels = reportedModels(availableModels, installedByExecutor[executor]);
+  const installedOnTarget = targetModels ?? EMPTY_MODELS;
+  const catalog = useMemo(
+    () => withSuggestedModels(engineCatalog, targetModels, guide, modelPreferences),
+    [engineCatalog, guide, modelPreferences, targetModels],
+  );
+
   const blank = useMemo(() => isBlankDocument(document), [document]);
-  const unsaved = useDocumentGuard(dirty && !blank);
+  const atRisk = dirty && !blank;
+  const unsaved = useDocumentGuard(atRisk);
   const { guard } = unsaved;
 
   useEffect(() => {
@@ -555,26 +602,32 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       const models = installedModelSets(executorDocument, modelDocument, runtime.executionScope === 'cloud');
       setAvailableModels(models.available);
       setInstalledByExecutor(models.byExecutor);
+      afterInstall.current(models.byExecutor[homeTarget(runtime)] ?? models.available);
     } catch {
       // Best-effort refresh; the prior installed set stays in view.
     }
   }, [runtime]);
 
+  const canInstallModels = runtime.canInstallModels();
+  const titleFor = useCallback((model: string) => modelTitle(guide, model), [guide]);
+  const installs = useModelInstalls({ runtime, enabled: canInstallModels, titleFor, onInstalled: refreshInstalledModels, pushToast });
+  const beginInstall = installs.begin;
+
   const fetchEnvironment = useCallback((options?: { quiet?: boolean }) => {
     return Promise.all([
       runtime.catalog(), runtime.executors(), runtime.templates(),
-      readModelInventory(runtime),
+      readModelInventory(runtime), readModelGuide(runtime),
     ])
-      .then(([catalogDocument, executorDocument, templateDocument, modelDocument]) => {
-        const payload = commandPayload(catalogDocument);
-        setCatalog(payload?.nodes ?? []);
-        const models = installedModelSets(executorDocument, modelDocument, runtime.executionScope === 'cloud');
+      .then(([catalogDocument, executorDocument, templateDocument, modelDocument, modelGuide]) => {
+        const cloud = runtime.executionScope === 'cloud';
+        setGuide(modelGuide);
+        setCatalog(commandPayload(catalogDocument)?.nodes ?? []);
+        const models = installedModelSets(executorDocument, modelDocument, cloud);
         setAvailableModels(models.available);
         setInstalledByExecutor(models.byExecutor);
-        const references = collectExecutorReferences(commandPayload(executorDocument));
-        const targets = runtime.executionScope === 'cloud' ? [...references] : ['local', ...references];
-        setExecutors(targets.length ? targets : [runtime.executionScope === 'cloud' ? 'relay:fleet' : 'local']);
-        setExecutor((current) => (targets.includes(current) ? current : targets[0] ?? (runtime.executionScope === 'cloud' ? 'relay:fleet' : 'local')));
+        const targets = executorTargets(executorDocument, cloud);
+        setExecutors(targets);
+        setExecutor((current) => (targets.includes(current) ? current : targets[0]));
         setWorkflowToolsAvailable(templateDocument.available);
         setTemplates(commandPayload(templateDocument.document ?? { result: null })?.templates ?? []);
         setHealth(catalogDocument.exit_code === 0 ? 'ready' : 'error');
@@ -682,6 +735,20 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
 
   const clearReveal = useCallback(() => setReveal(null), []);
 
+  const askContext = useMemo(() => ({ catalog, installed: targetModels, guide }), [catalog, guide, targetModels]);
+  const applyAsk = useCallback((proposal: AskProposal) => {
+    const changed = [...new Set(proposal.changes.map((change) => change.nodeId))]
+      .filter((id) => proposal.document.graph.nodes.some((node) => node.id === id));
+    // Its own undo step, even right after typing in the same prompt.
+    commitDocument(proposal.document, `ask-${Date.now()}`);
+    setReveal({ ids: changed, changed: true });
+  }, [commitDocument]);
+  const ask = useAsk({
+    runtime, document, latestDocument, context: askContext, selectedNodeIds,
+    localModels: availableModels, preferred: modelPreferences[ASK_PREFERENCE], onApply: applyAsk,
+  });
+  const canAsk = canAskHere(runtime, graph, view);
+
   const showNodes = (ids: string[]) => {
     selectNodes(ids);
     setView('canvas');
@@ -740,8 +807,11 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     return true;
   };
 
-  const updateNode = (node: WorkflowNode) =>
+  const updateNode = (node: WorkflowNode) => {
+    const chosen = node.arguments.model;
+    if (typeof chosen === 'string' && chosen !== graph.nodes.find((candidate) => candidate.id === node.id)?.arguments.model) preferModel(node.kind, chosen);
     setGraph({ ...graph, nodes: graph.nodes.map((candidate) => (candidate.id === node.id ? node : candidate)) });
+  };
 
   const promoteArgument = (nodeId: string, argumentName: string) => {
     try {
@@ -1047,6 +1117,17 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     else if (await writeProject(projectPath)) next?.();
   };
 
+  useCloseGuard({
+    atRisk,
+    // A workflow without a file asks where to go first, then closes the window.
+    save: async () => {
+      if (projectPath) return writeProject(projectPath);
+      await chooseSaveTarget(false, closeWindow);
+      return false;
+    },
+    discard: discardRecovery,
+  });
+
   const openProjects = useCallback(async () => {
     try {
       const result = await runtime.projects();
@@ -1135,7 +1216,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       setDiagnosticTitle('Imported');
       setDiagnostics([{ severity: 'success', title: 'Project imported', message: file.name }]);
       pushToast('success', 'Project imported', file.name);
-      const missing = availableModels.length ? missingModels(project.graph, availableModels) : [];
+      const missing = (availableModels.length ? missingModels(project.graph, availableModels, guide) : []).map(titleFor);
       if (missing.length) {
         pushToast(
           'info',
@@ -1290,13 +1371,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     }
   };
 
-  // Models installed on the selected executor — scopes the node chip and the App
-  // view to the target you'll actually run on.
-  const installedOnTarget = installedByExecutor[executor] ?? EMPTY_MODELS;
-  const issues = useMemo(
-    () => readinessIssues(document, catalog, availableModels.length ? installedByExecutor[executor] ?? null : null),
-    [availableModels.length, catalog, document, executor, installedByExecutor],
-  );
+  const issues = useMemo(() => readinessIssues(document, catalog, targetModels, guide), [catalog, document, guide, targetModels]);
 
   const submitRun = useCallback(async (source: Pick<StudioDocument, 'graph' | 'inputs'>, options?: RunOptions) => {
     const target = options?.executor ?? executor;
@@ -1310,21 +1385,64 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       setSelectedRun(run);
       if (options?.keepView) setAppRunId(run.id);
       else setView('canvas');
-      pushToast('info', 'Run started', `${source.graph.name} on ${targetLabel(target)}`);
     } catch (error) {
       showError('Run failed', error);
     } finally {
       endExclusive();
     }
-  }, [beginExclusive, endExclusive, executor, pushToast, runtime, showError, trackCanvasRun]);
+  }, [beginExclusive, endExclusive, executor, runtime, showError, trackCanvasRun]);
 
-  const startWorkflow = (goal: StarterGoal, prompt: string, run: boolean) => guard(() => {
-    const next = buildStarter(goal, prompt);
+  const startWorkflow = (goal: StarterGoal, prompt: string, run: boolean, models: Record<string, string>) => guard(() => {
+    const next = buildStarter(goal, prompt, { models });
     openDocument(next, { saved: false, view: run ? 'app' : 'canvas' });
-    if (run) void submitRun(next, { keepView: true });
+    if (run) void runOrInstall(next, { keepView: true });
   });
 
-  const showIssue = useCallback((issue: ReadinessIssue) => {
+  const examples = useMemo(() => availableExamples(catalog), [catalog]);
+  const remixExample = (chosen: GalleryExample) => guard(() => {
+    const next = buildExample(chosen, catalog);
+    setExample(null);
+    if (next) openDocument(next, { saved: false, view: 'canvas' });
+  });
+
+  const closeInstall = () => {
+    // Backing out of the download also drops the run that was waiting for it.
+    const waitingFor = runWhenInstalled && installs.sheet && !installs.pulling(installs.sheet.model) ? installs.sheet.model : null;
+    if (waitingFor) {
+      setRunWhenInstalled(false);
+      // Running a known model that isn't here could start its download unannounced.
+      const known = guide.profiles.has(currentModelId(guide, waitingFor));
+      pushToast('info', 'Not started', `${titleFor(waitingFor)} isn’t installed. Choose another model, or run again to get it.`, known ? undefined : {
+        label: 'Run anyway', run: () => void submitRun({ graph, inputs }, { keepView: view === 'app' }),
+      });
+    }
+    installs.close();
+  };
+
+  /** Runs now, or installs what is missing first and runs when it is ready. */
+  const runOrInstall = async (source: Pick<StudioDocument, 'graph' | 'inputs'>, options?: RunOptions) => {
+    const elsewhere = (options?.executor ?? executor) !== homeTarget(runtime);
+    const [missing] = targetModels && !elsewhere && canInstallModels ? missingModels(source.graph, targetModels, guide) : [];
+    if (missing) {
+      setRunWhenInstalled(true);
+      beginInstall(missing);
+    } else {
+      await submitRun(source, options);
+    }
+  };
+
+  const applyFixes = (fixable: readonly ReadinessIssue[]): WorkflowGraph => {
+    const fixed = withFixes(graph, fixable);
+    commitDocument((current) => ({ ...current, graph: fixed }));
+    const names = [...new Set(fixable.flatMap((issue) => (issue.fix ? [titleFor(issue.fix.value)] : [])))];
+    pushToast('info', `Using ${names.join(' and ')}`, 'Choose another model on the node at any time.');
+    return fixed;
+  };
+
+  const showIssue = (issue: ReadinessIssue) => {
+    if (issue.fix) applyFixes([issue]);
+    if (issue.model && canInstallModels && executor === homeTarget(runtime)) beginInstall(issue.model);
+    if (issue.fix) return;
     if (issue.nodeId) {
       selectNodes([issue.nodeId]);
       setReveal({ ids: [issue.nodeId] });
@@ -1334,24 +1452,31 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       setReveal({ ids: [graphInputNodeId(issue.inputName)] });
     }
     setView('canvas');
-  }, [clearSelection, selectNodes]);
+  };
 
-  /** Stops a run that is certain to be rejected and points at what is missing. */
-  const runGraph = useCallback(async (options?: RunOptions) => {
-    const [blocker] = runBlockers(issues);
-    if (!blocker) {
-      await submitRun({ graph, inputs }, options);
-    } else if (!graph.nodes.length) {
+  const explainBlocker = (blocker: ReadinessIssue, options?: RunOptions) => {
+    if (!graph.nodes.length) {
       setView('canvas');
       pushToast('info', 'Nothing to run yet', 'Say what you want to make, or add a node.');
-    } else {
-      // The App form already shows its own empty fields.
-      if (!options?.keepView || blocker.nodeId) showIssue(blocker);
-      pushToast('info', 'One thing before you can run', blocker.title, {
-        label: 'Run anyway', run: () => void submitRun({ graph, inputs }, options),
-      });
+      return;
     }
-  }, [graph, inputs, issues, pushToast, showIssue, submitRun]);
+    // The App form already shows its own empty fields.
+    if (!options?.keepView || blocker.nodeId) showIssue(blocker);
+    pushToast('info', 'One thing before you can run', blocker.title, {
+      label: 'Run anyway', run: () => void submitRun({ graph, inputs }, options),
+    });
+  };
+
+  /** Stops a run that is certain to be rejected and points at what is missing. */
+  const runGraph = async (options?: RunOptions) => {
+    const [blocker] = runBlockers(issues);
+    if (blocker) {
+      explainBlocker(blocker, options);
+      return;
+    }
+    const fixable = options?.executor ? [] : issues.filter((issue) => issue.fix);
+    await runOrInstall({ graph: fixable.length ? applyFixes(fixable) : graph, inputs }, options);
+  };
 
   const appRunning = Boolean(
     appRunId && canvas.run?.id === appRunId && runActive(canvas.run.state),
@@ -1378,9 +1503,23 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   }, [canvas.run?.state, graph.name]);
 
   const appMissingModels = useMemo(
-    () => (availableModels.length ? missingModels(graph, installedOnTarget) : []),
-    [availableModels.length, graph, installedOnTarget],
+    () => (targetModels ? missingModels(graph, targetModels, guide) : []),
+    [graph, guide, targetModels],
   );
+  // Once a model arrives, install the next one this workflow needs or start the waiting run.
+  useEffect(() => {
+    afterInstall.current = (installed) => {
+      if (!runWhenInstalled || !graph.nodes.length) return;
+      const [next] = missingModels(graph, installed, guide);
+      if (next) {
+        beginInstall(next);
+        return;
+      }
+      setRunWhenInstalled(false);
+      installs.close();
+      void submitRun({ graph, inputs }, { keepView: view === 'app' });
+    };
+  });
   const appModelRoute = useMemo(
     () => findModelRoute(appMissingModels, installedByExecutor, executor, executors),
     [appMissingModels, executor, executors, installedByExecutor],
@@ -1425,92 +1564,6 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     }
   };
 
-  const canInstallModels = runtime.canInstallModels();
-
-  // The sheet shows one model at a time, while pulls keep running (and still
-  // notify on completion) after it closes. One watcher per model; updates for a
-  // model the sheet is not showing never reach the sheet.
-  const installSheetModel = useRef<string | null>(null);
-  const installWatches = useRef(new Map<string, AbortController>());
-  useEffect(() => {
-    const watches = installWatches.current;
-    return () => {
-      for (const controller of watches.values()) controller.abort();
-    };
-  }, []);
-
-  const beginInstall = useCallback((model: string) => {
-    if (!canInstallModels) return;
-    installSheetModel.current = model;
-    setInstallModel(model);
-    setInstallPreflight(null);
-    setInstallPreflightError(null);
-    setInstallPull(null);
-    setInstallStarting(false);
-    void runtime.modelPreflight(model)
-      .then((document) => {
-        if (installSheetModel.current === model) setInstallPreflight(document);
-      })
-      .catch((error: unknown) => {
-        if (installSheetModel.current === model) setInstallPreflightError(error instanceof Error ? error.message : String(error));
-      });
-  }, [canInstallModels, runtime]);
-
-  const closeInstall = useCallback(() => {
-    installSheetModel.current = null;
-    setInstallModel(null);
-    setInstallPreflight(null);
-    setInstallPreflightError(null);
-    setInstallPull(null);
-    setInstallStarting(false);
-  }, []);
-
-  const confirmInstall = useCallback((options: { acceptLicense: boolean; allowUnsupported: boolean }) => {
-    const model = installModel;
-    if (!model) return;
-    setInstallStarting(true);
-    setInstallPull(null);
-    installWatches.current.get(model)?.abort();
-    const controller = new AbortController();
-    installWatches.current.set(model, controller);
-    const showing = () => !controller.signal.aborted && installSheetModel.current === model;
-    void runtime.startModelPull(model, options)
-      .then((pull) => {
-        if (controller.signal.aborted) return;
-        if (showing()) {
-          setInstallPull(pull);
-          setInstallStarting(false);
-        }
-        if (pull.state === 'installed') {
-          void refreshInstalledModels();
-          pushToast('info', 'Model installed', model);
-          return;
-        }
-        return runtime.watchModelPull(model, (update) => {
-          if (controller.signal.aborted) return;
-          if (showing()) setInstallPull(update);
-          if (update.state === 'installed') {
-            void refreshInstalledModels();
-            pushToast('info', 'Model installed', model);
-          } else if (update.state === 'failed') {
-            pushToast('error', 'Installation failed', update.detail ?? model);
-          }
-        }, controller.signal);
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        const failed = failedModelPull(model, error);
-        if (!showing()) {
-          pushToast('error', 'Installation failed', failed.detail ?? model);
-          return;
-        }
-        setInstallStarting(false);
-        setInstallPull(failed);
-      })
-      .finally(() => {
-        if (installWatches.current.get(model) === controller) installWatches.current.delete(model);
-      });
-  }, [installModel, pushToast, refreshInstalledModels, runtime]);
 
   const variationWatchKey = variations
     .filter((variation) => ['starting', 'running', 'submitting', 'queued', 'assigned'].includes(variation.run.state))
@@ -1702,6 +1755,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       title: 'Actions',
       items: [
         { id: 'run', title: 'Run workflow', subtitle: `on ${targetLabel(executor)}`, hint: shortcutLabel('mod+enter'), icon: <Play size={14} />, run: () => void runGraph() },
+        ...(canAsk ? [{ id: 'ask', title: 'Ask for a change', subtitle: 'Say what you want in your own words', keywords: 'ai edit assistant', hint: shortcutLabel('mod+j'), icon: <Sparkles size={14} />, run: () => setAskOpen(true) }] : []),
         { id: 'app', title: 'Run as app', subtitle: 'Run the workflow with a form and view the results', icon: <AppWindow size={14} />, run: () => setView('app') },
         { id: 'validate', title: mode === 'easy' ? 'Check workflow' : 'Validate workflow', icon: <ClipboardCheck size={14} />, run: () => void checkGraph('validate') },
         ...(mode === 'pro' ? [
@@ -1730,6 +1784,12 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
         { id: 'help', title: 'Shortcuts and tips', hint: '?', icon: <Command size={14} />, run: () => setHelpOpen(true) },
       ],
     };
+    const exampleGroup: PaletteGroup = {
+      title: 'Examples',
+      items: examples.map((item) => ({
+        id: `example:${item.id}`, title: item.title, subtitle: item.makes, keywords: 'gallery remix example', icon: <Sparkles size={14} />, run: () => setExample(item),
+      })),
+    };
     const templateGroup: PaletteGroup = {
       title: 'Templates',
       items: templates.map((template) => ({
@@ -1741,7 +1801,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
         run: () => void loadTemplate(template.id),
       })),
     };
-    return [actions, nodeGroup, ...(templates.length ? [templateGroup] : [])];
+    return [actions, nodeGroup, ...(examples.length ? [exampleGroup] : []), ...(templates.length ? [templateGroup] : [])];
   })();
 
   const showView = (next: StudioView) => {
@@ -1751,6 +1811,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
 
   const keyActions: ShortcutActions = {
     palette: () => openPalette(),
+    ask: () => { if (canAsk) setAskOpen((current) => !current); return canAsk; },
     save: () => { void saveProject(); },
     saveAs: () => { void chooseSaveTarget(true); },
     open: () => { void openProjects(); },
@@ -1882,6 +1943,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   );
 
   return (
+    <ModelGuideContext value={guide}>
     <div className={workspaceShellClass(mode, view, leftCollapsed, rightCollapsed, focusCanvas,
       selectedNodeIds.length, selectedInputName, selectedOutputName, selectedEditorItemId)}>
       <Topbar
@@ -1912,6 +1974,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
             <span className="workspace-eyebrow">{projectPath ?? 'Not saved to a file yet'}</span>
             <WorkflowTitle name={graph.name} location={projectPath} onRename={(name) => setGraph({ ...graph, name })} />
           </div>
+          {canAsk ? <button className="ask-button" aria-label="Ask for a change" aria-expanded={askOpen} onClick={() => setAskOpen((current) => !current)} title={`Ask for a change (${shortcutLabel('mod+j')})`}><Sparkles size={14} /><span>Ask</span></button> : null}
           <button className={`save-state ${dirty ? 'unsaved' : ''}`} onClick={() => void saveProject()} title={`Save workflow (${shortcutLabel('mod+s')})`}>
             {dirty ? <span className="save-dot" /> : <Check size={12} />}
             {dirty ? 'Unsaved changes' : projectPath ? 'Saved' : 'No changes'}
@@ -2055,9 +2118,14 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
             {canvasContextMenu}
             {!graph.nodes.length ? (
               <StartScreen
-                {...{ catalog, health, projects, templates }}
+                {...{ catalog, health, projects, templates, guide }}
+                installed={targetModels}
+                preferences={modelPreferences}
+                onPreferModel={preferModel}
                 busy={Boolean(busy)}
                 canDropFiles={isNativeDesktop()}
+                examples={examples}
+                onExample={setExample}
                 onStart={startWorkflow}
                 onAddNode={() => openPalette('nodes')}
                 onOpen={() => void openProjects()}
@@ -2128,6 +2196,17 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
           <div className="mobile-inspector-view">{inspector}</div>
         )
         ))()}
+        {askOpen && canAsk ? <AskPanel
+          ask={ask}
+          ideas={askIdeas(graph, catalog)}
+          runActive={executor === 'local' && runActive(canvas.run?.state ?? '')}
+          canInstall={canInstallModels}
+          onInstall={beginInstall}
+          onChooseModel={(model) => preferModel(ASK_PREFERENCE, model)}
+          onUndo={undo}
+          onRun={() => void runGraph({ keepView: true })}
+          onClose={() => setAskOpen(false)}
+        /> : null}
       </main>
       ))()}
 
@@ -2232,18 +2311,14 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
           <div className="dialog-actions"><button className="command-button" onClick={() => comfyDialog.current?.close()}>Cancel</button><button className="command-button primary" onClick={() => guard(() => void importComfy())}>Import</button></div>
         </div>
       </dialog>
-      {installModel ? (
-        <ModelInstallSheet
-          model={installModel}
-          scope={runtime.executionScope === 'cloud' ? 'cloud' : 'local'}
-          preflight={installPreflight}
-          preflightError={installPreflightError}
-          pull={installPull}
-          starting={installStarting}
-          onConfirm={confirmInstall}
-          onClose={closeInstall}
-        />
-      ) : null}
+      {example ? <ExampleDialog {...{ example, catalog, guide }} installed={targetModels} preferences={modelPreferences}
+        onPreferModel={preferModel} onRemix={() => remixExample(example)} onClose={() => setExample(null)} /> : null}
+      <InstallSheet
+        {...{ installs, guide }}
+        runsNext={runWhenInstalled}
+        scope={runtime.executionScope}
+        onClose={closeInstall}
+      />
       </>))()}
 
       <FileDialogs
@@ -2266,6 +2341,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
         onKeepUnsaved={unsaved.cancel}
       />
     </div>
+    </ModelGuideContext>
   );
 }
 

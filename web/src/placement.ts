@@ -66,3 +66,26 @@ export function panIntoView(start: number, end: number, viewStart: number, viewE
   if (start < viewStart + margin || end - start > room) return viewStart + margin - start;
   return end > viewEnd - margin ? viewEnd - margin - end : 0;
 }
+
+interface Span { left: number; top: number; right: number; bottom: number }
+
+/** The view that centres `bounds` in the free part of the canvas, zooming out when it must but never in. */
+export function viewShowing(bounds: Box, area: Span, zoom: number, margin = REVEAL_MARGIN / 2): { x: number; y: number; zoom: number } {
+  const width = area.right - area.left;
+  const height = area.bottom - area.top;
+  const fitting = Math.min(zoom, (width - 2 * margin) / bounds.width, (height - 2 * margin) / bounds.height);
+  const next = Math.max(fitting, Math.min(zoom, 0.3));
+  return {
+    x: area.left + (width - bounds.width * next) / 2 - bounds.x * next,
+    y: area.top + (height - bounds.height * next) / 2 - bounds.y * next,
+    zoom: next,
+  };
+}
+
+/** What is left of the canvas beside a side panel, or above a bottom sheet. */
+export function uncovered(canvas: Span, panel: Span | undefined): Span {
+  const area = { left: 0, top: 0, right: canvas.right - canvas.left, bottom: canvas.bottom - canvas.top };
+  if (!panel) return area;
+  if (panel.left - canvas.left > area.right / 3) return { ...area, right: panel.left - canvas.left };
+  return { ...area, bottom: Math.max(panel.top - canvas.top, 1) };
+}

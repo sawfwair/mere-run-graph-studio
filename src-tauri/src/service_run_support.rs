@@ -121,10 +121,7 @@ fn run_public(run: &StudioRun, include_events: bool) -> StudioResult<Value> {
         let manifest = read_optional_json(&run.run_directory.join("run.json"))?;
         value.insert(
             "events".to_owned(),
-            Value::Array(read_json_lines(
-                &run.run_directory.join("events.jsonl"),
-                250,
-            )?),
+            Value::Array(read_run_events(&run.run_directory.join("events.jsonl"))?),
         );
         value.insert(
             "manifest".to_owned(),
@@ -147,17 +144,35 @@ fn run_public(run: &StudioRun, include_events: bool) -> StudioResult<Value> {
     Ok(Value::Object(value))
 }
 
-fn read_json_lines(path: &Path, limit: usize) -> StudioResult<Vec<Value>> {
+const RECENT_STATE_EVENTS: usize = 250;
+const RECENT_PROGRESS_PER_NODE: usize = 40;
+
+/// The latest events in order. Progress arrives several times a second, so it is
+/// counted for each node on its own and never pushes out a change of state.
+fn read_run_events(path: &Path) -> StudioResult<Vec<Value>> {
     if !path.is_file() {
         return Ok(Vec::new());
     }
     let content = fs::read_to_string(path)?;
-    let lines = content.lines().rev().take(limit).collect::<Vec<_>>();
-    Ok(lines
-        .into_iter()
+    let mut state_events = 0;
+    let mut progress_events = HashMap::<String, usize>::new();
+    let mut events = content
+        .lines()
         .rev()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect())
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|event| {
+            if event["type"] != "node_progress" {
+                state_events += 1;
+                return state_events <= RECENT_STATE_EVENTS;
+            }
+            let node = event["node_id"].as_str().unwrap_or_default().to_owned();
+            let count = progress_events.entry(node).or_default();
+            *count += 1;
+            *count <= RECENT_PROGRESS_PER_NODE
+        })
+        .collect::<Vec<_>>();
+    events.reverse();
+    Ok(events)
 }
 
 fn collect_run_artifacts(manifest: Option<&Value>) -> Vec<Value> {
