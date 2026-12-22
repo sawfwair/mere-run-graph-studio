@@ -27,6 +27,7 @@ State is driven by URL query params:
 | `?local=1` | run on this computer instead of a connected fleet, with a text model to ask |
 | `?live=1` | run a simulated timeline with progress and image outputs |
 | `?live=failed` | run a simulated timeline where the last step fails |
+| `?live=1&hold=1` | keep each stage until the page gets a `harness:next-stage` event; use it for checks that look at a stage |
 | `?setup=1` | show Desktop settings with tools installed |
 | `?setup=missing` | show first-run setup without `mere.run`; focusing the window finds it |
 | `?landing=1` | show the hosted landing page |

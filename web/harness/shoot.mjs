@@ -228,9 +228,20 @@ async function verifyNodePromptEditing() {
   console.log('✓ inline prompt editing, undo, connected values, and previous-run labeling');
 }
 
+const nextStage = () => page.evaluate(() => window.dispatchEvent(new Event('harness:next-stage')));
+
+/** Takes a held run from its first stage to its end. */
+async function finishFailingRun() {
+  await page.locator('.react-flow__node-workflow[data-id="render"]').getByRole('progressbar').waitFor();
+  await nextStage();
+  await page.locator('.react-flow__node-workflow[data-id="clip"] .progress-text').waitFor();
+  await nextStage();
+  await page.locator('.canvas-run-summary strong').filter({ hasText: 'Failed' }).waitFor();
+}
+
 async function verifyLiveCanvas() {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto(`${base}/?live=failed`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/?live=failed&hold=1`, { waitUntil: 'networkidle' });
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   const render = page.locator('.react-flow__node-workflow[data-id="render"]');
   const clip = page.locator('.react-flow__node-workflow[data-id="clip"]');
@@ -240,10 +251,11 @@ async function verifyLiveCanvas() {
   await render.getByText('Intermediate preview', { exact: true }).waitFor();
   if (await render.getByRole('button', { name: 'Pin output', exact: true }).count()) throw Error('Intermediate previews must not be pinnable final outputs');
   await page.screenshot({ path: resolve(outDir, 'live-running.png') });
-  await render.locator('.canvas-run-preview img').waitFor();
+  await nextStage();
   await clip.locator('.progress-text').filter({ hasText: 'Loading the model' }).waitFor();
   if (await clip.locator('progress[value]').count()) throw Error('A phase without numeric progress must not display a percentage');
   await page.screenshot({ path: resolve(outDir, 'live-upstream-output.png') });
+  await nextStage();
   await page.locator('.canvas-run-summary strong').filter({ hasText: 'Failed' }).waitFor();
   if (!await render.locator('.canvas-run-preview img').isVisible()) throw Error('Downstream failure must preserve upstream media');
   await render.getByRole('button', { name: 'Pin output', exact: true }).click();
@@ -251,7 +263,7 @@ async function verifyLiveCanvas() {
   await page.getByRole('textbox', { name: 'Prompt for render', exact: true }).fill('A blue car at dusk');
   await render.locator('.output-caption').filter({ hasText: 'Previous run' }).waitFor();
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await page.locator('.canvas-run-summary strong').filter({ hasText: 'Failed' }).waitFor();
+  await finishFailingRun();
   await render.getByRole('button', { name: 'Compare outputs', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Compare outputs', exact: true });
   await dialog.locator('img').first().waitFor();
@@ -274,7 +286,7 @@ async function verifyLiveCanvas() {
 
 async function verifyLiveRecovery() {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto(`${base}/?live=faults`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/?live=faults&hold=1`, { waitUntil: 'networkidle' });
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await page.getByText('Updates disconnected.', { exact: false }).waitFor();
   await page.getByRole('button', { name: 'Reconnect', exact: true }).click();
@@ -288,12 +300,11 @@ async function verifyLiveRecovery() {
 
 async function verifyCreativeLoop() {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto(`${base}/?live=failed&mode=pro`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/?live=failed&mode=pro&hold=1`, { waitUntil: 'networkidle' });
   const render = page.locator('.react-flow__node-workflow[data-id="render"]');
   for (let index = 0; index < 2; index++) {
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await render.getByRole('progressbar').waitFor();
-    await page.locator('.canvas-run-summary strong').filter({ hasText: 'Failed' }).waitFor();
+    await finishFailingRun();
     await render.getByRole('button', { name: 'Save to board', exact: true }).click();
   }
   await page.getByRole('tab', { name: /^Board/ }).click();

@@ -3,8 +3,32 @@ import { sha256Canonical } from '../src/cloud-contract';
 import type { StudioRuntime } from '../src/runtime';
 import type { JsonObject, StudioRun, WorkflowGraph } from '../src/types';
 
+/** Moves a held run to its next stage. */
+export const NEXT_STAGE = 'harness:next-stage';
+
+interface LiveOptions {
+  fail?: boolean;
+  faults?: boolean;
+  /** Wait for `NEXT_STAGE` after the first stage, so a slow machine can't miss a stage it has to check. */
+  hold?: boolean;
+}
+
+/** Resolves when the stage is due, or at once when nobody is watching any more. */
+function stageDue(stage: number, hold: boolean, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = new AbortController();
+    const finish = () => { done.abort(); resolve(); };
+    signal.addEventListener('abort', finish, { once: true, signal: done.signal });
+    if (hold && stage > 1) window.addEventListener(NEXT_STAGE, finish, { once: true, signal: done.signal });
+    else {
+      const timer = window.setTimeout(finish, stage === 1 ? 300 : 1800);
+      done.signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
+    }
+  });
+}
+
 // This timeline exercises canvas behavior without starting inference or contacting Relay.
-export function liveRuntime(base: StudioRuntime, fail = false, faults = false): StudioRuntime {
+export function liveRuntime(base: StudioRuntime, { fail = false, faults = false, hold = false }: LiveOptions = {}): StudioRuntime {
   const runs = new Map<string, StudioRun>();
   // The first node plays the fast one and the second its slower follow-up.
   const nodeIds = new Map<string, string[]>();
@@ -41,11 +65,7 @@ export function liveRuntime(base: StudioRuntime, fail = false, faults = false): 
     watchRun: async (id, onRun, signal) => {
       if (disconnect) { disconnect = false; throw Error('Harness disconnection'); }
       for (let stage = 1; stage <= 3 && !signal.aborted; stage++) {
-        await new Promise<void>((resolve) => {
-          const finish = () => { window.clearTimeout(timer); signal.removeEventListener('abort', finish); resolve(); };
-          const timer = window.setTimeout(finish, stage === 1 ? 300 : 1800);
-          signal.addEventListener('abort', finish, { once: true });
-        });
+        await stageDue(stage, hold, signal);
         if (signal.aborted) return;
         const run = advance(id, stage); if (run) onRun(run);
       }
