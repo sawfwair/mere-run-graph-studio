@@ -1,12 +1,7 @@
 import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import type { ReactElement } from 'react';
 
-export interface ToastItem {
-  id: number;
-  tone: 'success' | 'error' | 'info';
-  title: string;
-  message?: string;
-}
+import type { ToastItem } from '../use-toasts';
 
 const icons = {
   success: CheckCircle2,
@@ -27,6 +22,7 @@ export function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismi
               <strong>{toast.title}</strong>
               {toast.message ? <small>{toast.message}</small> : null}
             </div>
+            {toast.action ? <button className="toast-action" onClick={() => { onDismiss(toast.id); toast.action?.run(); }}>{toast.action.label}</button> : null}
             <button className="toast-close" onClick={() => onDismiss(toast.id)} aria-label="Dismiss notification">
               <X size={13} />
             </button>

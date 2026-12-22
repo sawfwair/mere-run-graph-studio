@@ -25,7 +25,9 @@ State is driven by URL query params:
 | `?empty=1` | start with an empty graph (default: 2-node)   |
 | `?example=1` | show reusable values, workflow inputs and outputs, and a recorded result |
 | `?live=1` | run a simulated timeline with progress and image outputs |
-| `?live=failed` | run a simulated timeline where the video node fails |
+| `?live=failed` | run a simulated timeline where the last step fails |
+| `?setup=1` | show Desktop settings with tools installed |
+| `?setup=missing` | show first-run setup without `mere.run`; focusing the window finds it |
 | `?landing=1` | show the hosted landing page |
 
 ## Capture screenshots
@@ -41,13 +43,17 @@ pnpm harness:shoot hero=mode=pro  # custom "name=query" shots
   previous-run labeling, and library navigation. Live-run checks cover reported
   progress, early outputs, failure retention, pinning, comparison, and cancellation. It also checks desktop, tablet,
   and mobile layouts. Browser errors and horizontal overflow fail the check.
-- Uses installed Google Chrome on macOS when available, otherwise Playwright's
-  managed Chromium. Override with `HARNESS_BROWSER=/path/to/chrome`.
+- `editing-checks.mjs` covers the start screen, App form, clipboard, keyboard
+  moves, connection drops, context menu, and file dialogs.
+- Groups of checks run side by side on separate pages with separate storage.
+- Uses installed Google Chrome with its sandbox enabled.
 
 ## Extending
 
 - The `mock-runtime.ts` file provides the catalog, project, and runtime stubs.
   To review another runtime state, add a sample response to that file.
+- The `project-store.ts` file keeps saved workflows in memory, so saving,
+  opening, and replacing work without a workspace.
 - The `node-fixture.ts` file provides connected nodes and a recorded output
   for the node design examples.
 

@@ -15,7 +15,8 @@ import {
 } from 'lucide-react';
 
 import type { JsonObject, RunArtifact, StudioRun } from '../types';
-import { textValue } from '../ui';
+import { runActive, runStateLabel } from '../canvas-execution';
+import { formatDuration, formatRelativeTime, runWorkflowName, targetLabel, textValue } from '../ui';
 
 interface RunsViewProps {
   runs: StudioRun[];
@@ -85,6 +86,15 @@ function ArtifactPreview({ run, artifact, load }: {
   return <div className="artifact-preview-empty"><FileCode2 size={18} /> Preview unavailable for this format</div>;
 }
 
+function runTitle(run: StudioRun): string {
+  return runWorkflowName(run) ?? `Run ${run.id.slice(0, 8)}`;
+}
+
+function runSummary(run: StudioRun): string {
+  const duration = runActive(run.state) ? '' : formatDuration(run.created_at, run.updated_at);
+  return [runStateLabel(run.state), formatRelativeTime(run.created_at), duration].filter(Boolean).join(' · ');
+}
+
 function RunList({ runs, selected, onSelect, onRefresh }: Pick<RunsViewProps, 'runs' | 'selected' | 'onSelect' | 'onRefresh'>): ReactElement {
   return <div className="run-list">
     <div className="run-list-heading">
@@ -92,15 +102,12 @@ function RunList({ runs, selected, onSelect, onRefresh }: Pick<RunsViewProps, 'r
       <button className="icon-button small" onClick={onRefresh} title="Refresh runs" aria-label="Refresh runs"><RefreshCw size={14} /></button>
     </div>
     {runs.map((run) => (
-      <button className={`run-item ${selected?.id === run.id ? 'selected' : ''}`} onClick={() => onSelect(run.id)} key={run.id}>
-        <span className={`run-state ${run.state}`} aria-label={run.state} role="img" />
-        <span className="catalog-copy"><strong>{run.executor}</strong><small>{run.id}</small></span>
-        <span className="run-meta">
-          <time dateTime={run.created_at}>{new Date(run.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
-        </span>
+      <button className={`run-item ${selected?.id === run.id ? 'selected' : ''}`} onClick={() => onSelect(run.id)} key={run.id} aria-label={`${runTitle(run)}, ${runSummary(run)}`}>
+        <span className={`run-state ${run.state} ${runActive(run.state) ? 'pulse' : ''}`} aria-hidden="true" />
+        <span className="catalog-copy" title={new Date(run.created_at).toLocaleString()}><strong>{runTitle(run)}</strong><small>{runSummary(run)}</small></span>
       </button>
     ))}
-    {!runs.length ? <div className="empty-state">No runs</div> : null}
+    {!runs.length ? <div className="empty-state">Nothing has run yet. Workflows you run are listed here.</div> : null}
   </div>;
 }
 
@@ -112,11 +119,11 @@ function RunDetailHeader({ run, artifactNames, onCancel, onFetch, onRetry, onRes
   onRetry: RunsViewProps['onRetry'];
   onResume: RunsViewProps['onResume'];
 }): ReactElement {
-  const terminal = ['finished', 'failed', 'cancelled'].includes(run.state);
+  const terminal = !runActive(run.state);
   const canResume = !run.remote_reference && ['failed', 'cancelled'].includes(run.state);
   return <header className="run-detail-header">
-    <div><h2>{run.executor}</h2><code>{run.id}</code></div>
-    <span className={`status-pill ${run.state}`}>{run.state}</span>
+    <div className="run-title"><h2>{runTitle(run)}</h2><small>On {targetLabel(run.executor)} · <code>{run.id}</code></small></div>
+    <span className={`status-pill ${run.state}`}>{runStateLabel(run.state)}</span>
     {!terminal ? <button className="command-button danger" onClick={() => onCancel(run.id)}><Ban size={14} /> Cancel</button> : null}
     {run.remote_reference && terminal ? <button className="command-button" onClick={() => onRetry(run.id)}><RotateCcw size={14} /> Retry</button> : null}
     {canResume ? <button className="command-button" onClick={() => onResume(run.id)}><Play size={14} /> Resume</button> : null}
@@ -133,7 +140,7 @@ function ExecutionSection({ nodes, node, run, onSelectNode }: {
   const detail = run.node_details?.find((item) => item.id === node?.id);
   const fingerprint = node ? textValue(node.fingerprint) : '';
   return <section className="run-section">
-    <div className="section-heading"><h3>Execution</h3><span>{nodes.length} nodes</span></div>
+    <div className="section-heading"><h3>Execution</h3><span>{nodes.length} {nodes.length === 1 ? 'node' : 'nodes'}</span></div>
     <div className="node-strip">
       {nodes.map((item) => (
         <button key={textValue(item.id)} className={item.id === node?.id ? 'selected' : ''} onClick={() => onSelectNode(textValue(item.id))}>
@@ -145,7 +152,7 @@ function ExecutionSection({ nodes, node, run, onSelectNode }: {
     </div>
     {node ? <div className="node-inspection">
       <div className="node-summary">
-        <span><CheckCircle2 size={14} /> {textValue(node.state, 'planned')}</span>
+        <span><CheckCircle2 size={14} /> {runStateLabel(textValue(node.state, 'planned'))}</span>
         <span>Attempt {textValue(node.attempt, '0')}</span>
         {fingerprint ? <code title={fingerprint}>{fingerprint.slice(0, 12)}</code> : null}
       </div>
@@ -183,7 +190,7 @@ function ArtifactsSection({ run, selectedNames, preview, onToggle, onPreview, on
         {!artifacts.length ? <div className="empty-state">This run has no recorded artifacts.</div> : null}
       </div>
       <div className="artifact-preview">
-        {preview ? <ArtifactPreview run={run} artifact={preview} load={artifactBlob} /> : <div className="artifact-preview-empty"><Image size={18} /> Select an artifact</div>}
+        {preview ? <ArtifactPreview key={preview.path} run={run} artifact={preview} load={artifactBlob} /> : <div className="artifact-preview-empty"><Image size={18} /> Select an artifact</div>}
       </div>
     </div>
   </section>;
@@ -216,6 +223,16 @@ function RunLowerGrid({ run }: { run: StudioRun }): ReactElement {
   </div>;
 }
 
+function RunFacts({ run }: { run: StudioRun }) {
+  return (
+    <div className="run-facts">
+      {run.run_directory ? <div><FolderOpen size={14} /><span><small>Run directory</small><code>{run.run_directory}</code></span></div> : null}
+      <div><Clock3 size={14} /><span><small>Updated</small><time>{new Date(run.updated_at).toLocaleString()}</time></span></div>
+      {run.remote_reference ? <div><ExternalLink size={14} /><span><small>Remote reference</small><code>{run.remote_reference}</code></span></div> : null}
+    </div>
+  );
+}
+
 function RunDetail({ run, onCancel, onFetch, onRetry, onResume, artifactBlob }: {
   run: StudioRun;
   onCancel: RunsViewProps['onCancel'];
@@ -225,7 +242,8 @@ function RunDetail({ run, onCancel, onFetch, onRetry, onResume, artifactBlob }: 
   artifactBlob: RunsViewProps['artifactBlob'];
 }): ReactElement {
   const [artifactNames, setArtifactNames] = useState<string[]>([]);
-  const [preview, setPreview] = useState<RunArtifact | null>(null);
+  const [chosen, setPreview] = useState<RunArtifact | null>(null);
+  const preview = chosen ?? run.artifacts?.[0] ?? null;
   const [nodeId, setNodeId] = useState<string | null>(null);
   const nodes = useMemo(() => manifestNodes(run), [run]);
   const node = nodes.find((item) => item.id === nodeId) ?? nodes[0] ?? null;
@@ -235,11 +253,7 @@ function RunDetail({ run, onCancel, onFetch, onRetry, onResume, artifactBlob }: 
   ));
   return <>
     <RunDetailHeader run={run} artifactNames={artifactNames} onCancel={onCancel} onFetch={onFetch} onRetry={onRetry} onResume={onResume} />
-    <div className="run-facts">
-      <div><FolderOpen size={14} /><span><small>Run directory</small><code>{run.run_directory}</code></span></div>
-      <div><Clock3 size={14} /><span><small>Updated</small><time>{new Date(run.updated_at).toLocaleString()}</time></span></div>
-      {run.remote_reference ? <div><ExternalLink size={14} /><span><small>Remote reference</small><code>{run.remote_reference}</code></span></div> : null}
-    </div>
+    <RunFacts run={run} />
     {run.stderr || typeof manifestError === 'string' ? <div className="run-error"><TerminalSquare size={14} /><pre>{[textValue(manifestError), run.stderr].filter(Boolean).join('\n')}</pre></div> : null}
     <ExecutionSection nodes={nodes} node={node} run={run} onSelectNode={setNodeId} />
     <ArtifactsSection run={run} selectedNames={artifactNames} preview={preview} onToggle={toggleArtifact} onPreview={setPreview} onFetch={onFetch} artifactBlob={artifactBlob} />
@@ -252,7 +266,7 @@ export function RunsView({ runs, selected, onSelect, onRefresh, ...detailProps }
     <div className="runs-view">
       <RunList runs={runs} selected={selected} onSelect={onSelect} onRefresh={onRefresh} />
       <div className="run-detail">
-        {selected ? <RunDetail key={selected.id} run={selected} {...detailProps} /> : <div className="empty-state">To view results, select a run. To create a run, use Run in the toolbar.</div>}
+        {selected ? <RunDetail key={selected.id} run={selected} {...detailProps} /> : <div className="empty-state">{runs.length ? 'Select a run to see its results and logs.' : 'Results and logs appear here after you run a workflow.'}</div>}
       </div>
     </div>
   );

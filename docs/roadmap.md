@@ -2,6 +2,15 @@
 
 ## Delivered authoring
 
+- a prompt-first start screen with goals from the live catalog, recent workflows,
+  and templates;
+- save, save-as, open, rename, and unsaved-change protection across every path
+  that replaces the open workflow;
+- connection drops that add a compatible node, a canvas context menu, a node
+  clipboard that works across workflows, and typing or slider drags that undo as
+  one step;
+- a canvas readiness check, plus suggested App forms, step progress, and plain
+  failure messages in the App view;
 - output-to-input branching through declared local artifacts or hosted portable asset uploads;
 - a persistent sidecar comparison board and reusable node/group presets;
 - immutable hosted Run as App snapshots with revocable version links;

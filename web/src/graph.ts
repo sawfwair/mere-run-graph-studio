@@ -623,7 +623,7 @@ export function fieldTypeAtArgumentPath(field: CatalogField, nestedPath: string[
   return schema ? schemaFieldType(schema) : null;
 }
 
-function replaceReferencesMatching(
+export function replaceReferencesMatching(
   value: JsonValue,
   predicate: (reference: string) => boolean,
 ): JsonValue {
@@ -816,7 +816,7 @@ export function connectGraphInput(
   return next;
 }
 
-function nodeDependencies(node: WorkflowNode): Set<string> {
+export function nodeDependencies(node: WorkflowNode): Set<string> {
   const dependencies = new Set(node.depends_on ?? []);
   for (const value of Object.values(node.arguments)) {
     for (const reference of referencesIn(value)) {
@@ -825,6 +825,12 @@ function nodeDependencies(node: WorkflowNode): Set<string> {
     }
   }
   return dependencies;
+}
+
+/** Nodes whose results nothing else in the graph consumes: what the workflow makes. */
+export function terminalNodes(graph: WorkflowGraph): WorkflowNode[] {
+  const consumed = new Set(graph.nodes.flatMap((node) => [...nodeDependencies(node)]));
+  return graph.nodes.filter((node) => !consumed.has(node.id));
 }
 
 export function wouldCreateDependencyCycle(graph: WorkflowGraph, sourceNodeId: string, targetNodeId: string): boolean {
@@ -987,11 +993,12 @@ export function renameGraphInput(
     nextValues[newName] = nextValues[oldName];
     delete nextValues[oldName];
   }
+  // Match the whole reference: `inputs.prompt` is also a prefix of `inputs.prompt-2`.
   for (const node of nextGraph.nodes) {
     node.arguments = Object.fromEntries(
       Object.entries(node.arguments).map(([key, value]) => [
         key,
-        replaceReference(value, `inputs.${oldName}`, `inputs.${newName}`),
+        replaceExactReference(value, `inputs.${oldName}`, graphInputReference(newName)),
       ]),
     );
   }

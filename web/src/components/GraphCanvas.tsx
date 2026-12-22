@@ -8,10 +8,12 @@ import {
   MarkerType,
   MiniMap,
   ReactFlow,
+  SelectionMode,
   useReactFlow,
   type Connection,
   type Edge,
   type NodeMouseHandler,
+  type OnConnectEnd,
   type OnMove,
   type OnNodesChange,
   type Viewport,
@@ -48,6 +50,8 @@ import {
   type ReferenceLocation,
   wouldCreateDependencyCycle,
 } from '../graph';
+import { panIntoView } from '../placement';
+import { bestPort, type LooseWire } from '../connections';
 import { portTypeKey, type StudioMode } from '../ui';
 import type { NodeRunPreview, NodeRunPreviewItem } from '../run-preview';
 import type { NodeExecutionState } from '../canvas-execution';
@@ -65,6 +69,16 @@ export const PRESET_DRAG_TYPE = 'application/x-mere-studio-preset';
 export interface CanvasPosition {
   x: number;
   y: number;
+}
+
+/** Where the canvas was right-clicked: on a card, or on the empty pane. */
+export interface CanvasMenuRequest {
+  /** Page coordinates for the menu. */
+  x: number;
+  y: number;
+  /** Canvas coordinates for anything the menu adds. */
+  position: CanvasPosition;
+  elementId: string | null;
 }
 
 interface GraphCanvasProps {
@@ -100,6 +114,14 @@ interface GraphCanvasProps {
   onDeleteElements: (request: DeleteRequest) => void;
   /** Final positions of every element moved by one drag gesture. */
   onMoveElements: (moved: { id: string; position: CanvasPosition }[]) => void;
+  /** One arrow-key step; repeated steps share an undo step. */
+  onNudgeElements: (moved: { id: string; position: CanvasPosition }[]) => void;
+  /** A wire let go over empty canvas, to be finished by choosing a node. */
+  onWireDrop: (wire: LooseWire, position: CanvasPosition) => void;
+  onContextMenu: (request: CanvasMenuRequest) => void;
+  /** Nodes to bring into view, such as ones just added off screen. */
+  reveal: { ids: string[] } | null;
+  onRevealed: () => void;
   onViewportChange: (viewport: Viewport) => void;
   onDropNode: (entry: CatalogEntry, position: CanvasPosition) => void;
   onDropPreset: (id: string, position: CanvasPosition) => void;
@@ -108,7 +130,7 @@ interface GraphCanvasProps {
   onQuickAdd: (position: CanvasPosition) => void;
 }
 
-type StudioFlowNode = WorkflowFlowNode | GraphInputFlowNode | GraphOutputFlowNode | EditorGroupFlowNode | EditorNoteFlowNode;
+export type StudioFlowNode = WorkflowFlowNode | GraphInputFlowNode | GraphOutputFlowNode | EditorGroupFlowNode | EditorNoteFlowNode;
 type GraphEdgeData = { kind: 'data' | 'order' | 'output'; sourceNodeId: string; targetNodeId?: string; targetInput?: string };
 
 const edgeKinds: Record<string, GraphEdgeData['kind']> = { data: 'data', order: 'order', output: 'output' };
@@ -254,6 +276,49 @@ function compatibleNodeConnection(connection: CompleteConnection, graph: Workflo
   return Boolean(sourceField && targetType && compatibleTypes(sourceField.type, targetType));
 }
 
+/** The wire being dragged, when it is one that can feed or be fed by another node. */
+function looseWire(nodeId: string | undefined, handle: string | null | undefined, from: 'source' | 'target' | undefined): LooseWire | null {
+  if (!nodeId || !handle || !from) return null;
+  const special = handle === ORDER_INPUT_HANDLE || handle === ORDER_OUTPUT_HANDLE || handle === GRAPH_OUTPUT_HANDLE;
+  return special || argumentPathFromHandle(handle) ? null : { nodeId, handle, from };
+}
+
+/** Completes a wire dropped on a card rather than exactly on one of its ports. */
+function wireToNode(wire: LooseWire, targetId: string, graph: WorkflowGraph, catalog: CatalogEntry[]): Connection | null {
+  const port = bestPort(graph, catalog, wire, targetId);
+  if (!port) return null;
+  return wire.from === 'source'
+    ? { source: wire.nodeId, sourceHandle: wire.handle, target: targetId, targetHandle: port.name }
+    : { source: targetId, sourceHandle: port.name, target: wire.nodeId, targetHandle: wire.handle };
+}
+
+function eventPoint(event: globalThis.MouseEvent | TouchEvent): CanvasPosition {
+  const point = 'changedTouches' in event ? event.changedTouches[0] : event;
+  return { x: point.clientX, y: point.clientY };
+}
+
+function cardIdAt(event: globalThis.MouseEvent | TouchEvent): string | null {
+  const { x, y } = eventPoint(event);
+  return window.document.elementFromPoint(x, y)?.closest<HTMLElement>('.react-flow__node')?.dataset.id ?? null;
+}
+
+/** A workflow that was never looked at, such as a template, has no view of its own yet. */
+function neverFramed({ viewport, nodes }: EditorSidecar): boolean {
+  return viewport.x === 0 && viewport.y === 0 && viewport.zoom === 1 && Object.keys(nodes).length > 0;
+}
+
+/** Where a document opens: its saved view, everything in sight, or on a phone the first card at a readable size. */
+function openingView(graph: WorkflowGraph, sidecar: EditorSidecar, mode: StudioMode): { viewport: EditorSidecar['viewport']; fit: boolean } {
+  if (mode !== 'easy' || !window.matchMedia('(max-width: 680px)').matches) {
+    return { viewport: sidecar.viewport, fit: neverFramed(sidecar) || window.matchMedia('(max-width: 1080px)').matches };
+  }
+  const [firstNode] = graph.nodes;
+  const first = firstNode
+    ? sidecar.nodes[firstNode.id] ?? { x: 80, y: 80 }
+    : Object.values(sidecar.inputs ?? {})[0] ?? { x: 32, y: 64 };
+  return { viewport: { x: 28 - first.x * 0.82, y: 100 - first.y * 0.82, zoom: 0.82 }, fit: false };
+}
+
 type EntryMap = Map<string, CatalogEntry | undefined>;
 
 function referenceTargetHandle(inputName: string, location: ReferenceLocation): string {
@@ -385,6 +450,11 @@ export function GraphCanvas({
   onSelectEditorItem,
   onDeleteElements,
   onMoveElements,
+  onNudgeElements,
+  onWireDrop,
+  onContextMenu,
+  reveal,
+  onRevealed,
   onViewportChange,
   onDropNode,
   onDropPreset,
@@ -392,17 +462,10 @@ export function GraphCanvas({
   onUnsupportedFileDrop,
   onQuickAdd,
 }: GraphCanvasProps): ReactElement {
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, flowToScreenPosition, getNode, getNodesBounds, getViewport, setViewport } = useReactFlow<StudioFlowNode>();
   const shellRef = useRef<HTMLDivElement>(null);
   const [fileDropActive, setFileDropActive] = useState(false);
-  const compactOpening = mode === 'easy' && window.matchMedia('(max-width: 680px)').matches;
-  const firstNode = graph.nodes[0];
-  const openingPosition = firstNode
-    ? sidecar.nodes[firstNode.id] ?? { x: 80, y: 80 }
-    : Object.values(sidecar.inputs ?? {})[0] ?? { x: 32, y: 64 };
-  const openingViewport = compactOpening
-    ? { x: 28 - openingPosition.x * 0.82, y: 100 - openingPosition.y * 0.82, zoom: 0.82 }
-    : sidecar.viewport;
+  const opening = openingView(graph, sidecar, mode);
   const derivedNodes = useMemo<StudioFlowNode[]>(
     () => {
       const inputNodes: GraphInputFlowNode[] = Object.entries(graph.inputs).map(([name, definition], index) => ({
@@ -557,18 +620,56 @@ export function GraphCanvas({
   // React Flow is a controlled flow: it will not apply live drag or selection to
   // the `nodes` prop without an onNodesChange handler. We keep a local copy that
   // applyNodeChanges mutates during interaction (so nodes follow the cursor and
-  // select on click), and resync it whenever the derived nodes change — node
-  // drags are still persisted to the sidecar on drag-stop.
+  // select on click), and resync it whenever the derived nodes change. Drags are
+  // persisted to the sidecar on drag-stop, and arrow-key moves as they happen.
   const [nodes, setNodes] = useState<StudioFlowNode[]>(derivedNodes);
   const [syncedNodes, setSyncedNodes] = useState(derivedNodes);
   if (syncedNodes !== derivedNodes) {
     setSyncedNodes(derivedNodes);
     setNodes((current) => mergeDerivedNodes(current, derivedNodes));
   }
+  const dragging = useRef(false);
   const onNodesChange = useCallback<OnNodesChange<StudioFlowNode>>(
-    (changes) => setNodes((current) => applyNodeChanges(changes, current)),
-    [],
+    (changes) => {
+      setNodes((current) => applyNodeChanges(changes, current));
+      // A settled position outside a drag comes from the arrow keys.
+      const nudged = changes.flatMap((change) => (
+        change.type === 'position' && change.dragging === false && change.position && !dragging.current
+          ? [{ id: change.id, position: change.position }] : []
+      ));
+      if (nudged.length) onNudgeElements(nudged);
+    },
+    [onNudgeElements],
   );
+  const endDrag = useCallback((dragged: StudioFlowNode[]) => {
+    dragging.current = false;
+    onMoveElements(dragged.map((node) => ({ id: node.id, position: node.position })));
+  }, [onMoveElements]);
+
+  // Dragging a box selects inside React Flow only; tell the editor once it ends.
+  const boxed = useRef<string[]>([]);
+  const selectBoxed = useCallback(() => {
+    window.setTimeout(() => onSelectNodes(boxed.current), 0);
+  }, [onSelectNodes]);
+
+  useEffect(() => {
+    if (!reveal) return undefined;
+    // Wait for the cards to be measured before asking where they are.
+    const timer = window.setTimeout(() => {
+      const shell = shellRef.current?.getBoundingClientRect();
+      const targets = reveal.ids.filter((id) => getNode(id));
+      if (!shell || !targets.length) return;
+      const bounds = getNodesBounds(targets);
+      const first = flowToScreenPosition({ x: bounds.x, y: bounds.y });
+      const last = flowToScreenPosition({ x: bounds.x + bounds.width, y: bounds.y + bounds.height });
+      const x = panIntoView(first.x, last.x, shell.left, shell.right);
+      const y = panIntoView(first.y, last.y, shell.top, shell.bottom);
+      const view = getViewport();
+      if (x || y) void setViewport({ ...view, x: view.x + x, y: view.y + y }, { duration: 280 });
+      onRevealed();
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [reveal, onRevealed, flowToScreenPosition, getNode, getNodesBounds, getViewport, setViewport]);
 
   const edges = useMemo<Edge[]>(() => {
     const entries = new Map(graph.nodes.map((node) => {
@@ -627,6 +728,21 @@ export function GraphCanvas({
     },
     [graph, onGraphChange, validConnection],
   );
+
+  const endWire: OnConnectEnd = useCallback((event, state) => {
+    if (state.isValid) return;
+    const wire = looseWire(state.fromNode?.id, state.fromHandle?.id, state.fromHandle?.type);
+    if (!wire) return;
+    const cardId = cardIdAt(event);
+    const connection = cardId ? wireToNode(wire, cardId, graph, catalog) : null;
+    if (connection) connect(connection);
+    else if (!cardId) onWireDrop(wire, screenToFlowPosition(eventPoint(event)));
+  }, [catalog, connect, graph, onWireDrop, screenToFlowPosition]);
+
+  const openMenu = useCallback((event: MouseEvent | globalThis.MouseEvent, elementId: string | null) => {
+    event.preventDefault();
+    onContextMenu({ x: event.clientX, y: event.clientY, elementId, position: screenToFlowPosition({ x: event.clientX, y: event.clientY }) });
+  }, [onContextMenu, screenToFlowPosition]);
 
   const selectNode: NodeMouseHandler<StudioFlowNode> = useCallback(
     (event, node) => {
@@ -743,8 +859,8 @@ export function GraphCanvas({
       edges={edges}
       onNodesChange={onNodesChange}
       nodeTypes={nodeTypes}
-      defaultViewport={openingViewport}
-      fitView={!compactOpening && window.matchMedia('(max-width: 1080px)').matches}
+      defaultViewport={opening.viewport}
+      fitView={opening.fit}
       minZoom={0.25}
       maxZoom={1.8}
       fitViewOptions={{ padding: 0.2, maxZoom: 1.1 }}
@@ -754,12 +870,22 @@ export function GraphCanvas({
       multiSelectionKeyCode={['Meta', 'Control', 'Shift']}
       zoomOnDoubleClick={false}
       onConnect={connect}
+      onConnectEnd={endWire}
       isValidConnection={validConnection}
       onNodeClick={selectNode}
       onPaneClick={paneClick}
-      onNodeDragStop={(_event, _node, dragged) => {
-        onMoveElements(dragged.map((node) => ({ id: node.id, position: node.position })));
+      selectionMode={SelectionMode.Partial}
+      onSelectionChange={({ nodes: selected }) => {
+        boxed.current = selected.filter((node) => node.type === 'workflow').map((node) => node.id);
       }}
+      onSelectionEnd={selectBoxed}
+      onNodeDragStart={() => { dragging.current = true; }}
+      onSelectionDragStart={() => { dragging.current = true; }}
+      onNodeDragStop={(_event, _node, dragged) => endDrag(dragged)}
+      onSelectionDragStop={(_event, dragged) => endDrag(dragged)}
+      onNodeContextMenu={(event, node) => openMenu(event, node.id)}
+      onSelectionContextMenu={(event, selected) => openMenu(event, selected[0]?.id ?? null)}
+      onPaneContextMenu={(event) => openMenu(event, null)}
       onDelete={({ nodes: deletedNodes, edges: deletedEdges }) => onDeleteElements(deleteRequest(deletedNodes, deletedEdges))}
       onMoveEnd={moveEnd}
       onDragOver={(event) => {

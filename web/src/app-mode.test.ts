@@ -2,8 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   appFields,
+  appSetup,
+  isSeedInput,
+  shuffledSeed,
+  stepNames,
   appTagline,
   appTitle,
+  applyAppSetup,
   buildVariationInputs,
   defaultVariationField,
   outputResults,
@@ -12,6 +17,7 @@ import {
   variationCandidates,
   variationValues,
 } from './app-mode';
+import { TEST_CATALOG, withNodes } from './fixtures.test-support';
 import { createGraph, createSidecar } from './graph';
 import type { StudioRun, WorkflowGraph } from './types';
 
@@ -88,6 +94,80 @@ describe('output resolution', () => {
     expect(results).toHaveLength(1);
     expect(results[0].item?.artifact?.path).toBe('nodes/render/hero.png');
     expect(outputResults(graph, null)[0].item).toBeNull();
+  });
+});
+
+describe('apps without setup', () => {
+  const run = (nodes: { id: string; outputs: { name: string; value: string }[] }[]): StudioRun => ({
+    id: 'run', executor: 'local', run_directory: '', state: 'finished', created_at: '', updated_at: '', exit_code: 0,
+    result: null, stderr: '', remote_reference: null, manifest: { nodes: nodes.map((node) => ({ ...node, state: 'finished' })) },
+  });
+
+  it('shows what the final nodes made when no output was declared', () => {
+    const document = withNodes('image.generate', 'image.upscale');
+    document.graph.nodes[1].arguments.image = { $ref: 'nodes.generate.outputs.image' };
+    const finished = run([
+      { id: 'generate', outputs: [{ name: 'image', value: 'draft' }] },
+      { id: 'upscale', outputs: [{ name: 'image', value: 'final' }] },
+    ]);
+    expect(outputResults(document.graph, finished)).toMatchObject([{ name: 'Upscale', nodeId: 'upscale', item: { value: 'final' } }]);
+    expect(outputResults(document.graph, null)).toEqual([]);
+  });
+
+  it('suggests prompts, seeds and missing media as fields, never secrets or connections', () => {
+    const document = withNodes('image.generate', 'image.publish');
+    document.graph.nodes[1].arguments.image = { $ref: 'nodes.generate.outputs.image' };
+    const setup = appSetup(document.graph, TEST_CATALOG);
+    expect(setup.fields.map((field) => field.label)).toEqual(['Prompt · Generate image', 'Seed · Generate image']);
+    expect(setup.results).toEqual([]);
+  });
+
+  it('applies the setup as one edit and then has nothing left to suggest', () => {
+    const document = withNodes('image.generate', 'text.value');
+    document.graph.nodes[0].arguments.prompt = 'a fox';
+    const next = applyAppSetup(document, appSetup(document.graph, TEST_CATALOG));
+    expect(next.inputs).toEqual({ prompt: 'a fox', value: '' });
+    expect(appFields(next.graph, next.sidecar).map((field) => field.name)).toEqual(['prompt', 'seed', 'value']);
+    expect(resolveOutputs(next.graph).map((output) => output.nodeId)).toEqual(['generate', 'value']);
+    const cards = Object.values(next.sidecar.inputs ?? {});
+    expect(new Set(cards.map((card) => card.y)).size).toBe(3);
+    expect(Math.max(...cards.map((card) => card.x))).toBeLessThan(Math.min(...Object.values(next.sidecar.nodes).map((node) => node.x)));
+    expect(appSetup(next.graph, TEST_CATALOG)).toEqual({ fields: [], results: [] });
+  });
+});
+
+describe('stepNames', () => {
+  it('uses canvas titles, with the step’s own name when two share a title', () => {
+    const { graph } = withNodes('image.generate', 'text.value', 'image.upscale');
+    expect([...stepNames(graph, TEST_CATALOG).values()]).toEqual(['Generate image', 'Value', 'Upscale image']);
+    const twice = { ...graph, nodes: [graph.nodes[0], { ...graph.nodes[0], id: 'generate_2' }] };
+    expect([...stepNames(twice, TEST_CATALOG).values()]).toEqual(['Generate image (Generate)', 'Generate image (Generate 2)']);
+  });
+});
+
+describe('app setup labels', () => {
+  it('tells apart fields that share a name, and leaves unique ones alone', () => {
+    const document = withNodes('image.generate', 'video.generate');
+    const next = applyAppSetup(document, appSetup(document.graph, TEST_CATALOG));
+    const labels = appFields(next.graph, next.sidecar).map((field) => field.label);
+    expect(labels.filter((label) => label.startsWith('Prompt'))).toEqual(['Prompt · Generate image', 'Prompt · Generate video']);
+    expect(labels).toContain('Seed');
+    expect(labels.some((label) => label.startsWith('Model'))).toBe(false);
+  });
+});
+
+describe('seeds', () => {
+  it('recognizes seed inputs by name and type', () => {
+    expect(isSeedInput('seed', { type: 'integer' })).toBe(true);
+    expect(isSeedInput('render_seed', { type: 'integer' })).toBe(true);
+    expect(isSeedInput('seedling', { type: 'integer' })).toBe(false);
+    expect(isSeedInput('seed', { type: 'string' })).toBe(false);
+  });
+
+  it('shuffles within the range the input allows', () => {
+    expect(shuffledSeed({ minimum: 5, maximum: 9 }, () => 0)).toBe(5);
+    expect(shuffledSeed({ minimum: 5, maximum: 9 }, () => 0.9999)).toBe(9);
+    expect(shuffledSeed({}, () => 0.5)).toBe(500_000_000);
   });
 });
 

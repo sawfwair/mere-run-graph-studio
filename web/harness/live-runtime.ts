@@ -6,6 +6,8 @@ import type { JsonObject, StudioRun, WorkflowGraph } from '../src/types';
 // This timeline exercises canvas behavior without starting inference or contacting Relay.
 export function liveRuntime(base: StudioRuntime, fail = false, faults = false): StudioRuntime {
   const runs = new Map<string, StudioRun>();
+  // The first node plays the fast one and the second its slower follow-up.
+  const nodeIds = new Map<string, string[]>();
   let sequence = 0;
   let disconnect = faults;
   let rejectCancel = faults;
@@ -14,12 +16,13 @@ export function liveRuntime(base: StudioRuntime, fail = false, faults = false): 
     if (!prior || prior.state === 'cancelled') return prior;
     const now = new Date().toISOString();
     const manifest = jsonRecord(prior.manifest);
-    const render = imageNode(stage, prior.created_at, now);
-    const clip = videoNode(stage, fail, prior.created_at, now);
+    const [first = 'render', second] = nodeIds.get(id) ?? [];
+    const nodes = [imageNode(first, stage, prior.created_at, now), ...(second ? [videoNode(second, stage, fail, prior.created_at, now)] : [])];
     const next: StudioRun = { ...prior, state: finalState(stage, fail), updated_at: now,
-      manifest: { ...manifest, nodes: [render, clip] },
-      artifacts: [publishedImage(stage)],
-      events: liveEvents(stage, prior.created_at, now),
+      stderr: stage >= 3 && fail ? 'Not enough memory to load the video model.' : '',
+      manifest: { ...manifest, nodes },
+      artifacts: [publishedImage(first, stage)],
+      events: liveEvents(first, second, stage, prior.created_at, now),
     };
     runs.set(id, next); return next;
   };
@@ -31,6 +34,7 @@ export function liveRuntime(base: StudioRuntime, fail = false, faults = false): 
       const run: StudioRun = { id, executor: 'relay:fleet', state: 'queued', created_at: now, updated_at: now,
         exit_code: null, run_directory: '', remote_reference: id, result: null, stderr: '',
         manifest: { source_graph_fingerprint: await sha256Canonical(graph), source_input_fingerprint: await sha256Canonical(inputs), nodes: [] } };
+      nodeIds.set(id, graph.nodes.map((node) => node.id));
       runs.set(id, run); return run;
     },
     inspectRun: async (id) => { const run = runs.get(id); if (!run) throw Error('Run unavailable'); return run; },
@@ -59,25 +63,25 @@ function finalState(stage: number, fail: boolean): string {
   if (stage < 3) return 'running';
   return fail ? 'failed' : 'finished';
 }
-function imageNode(stage: number, started: string, now: string): JsonObject {
-  return { id: 'render', state: stage >= 2 ? 'finished' : 'running', started_at: started, completed_at: stage >= 2 ? now : null,
-    artifacts: [publishedImage(stage)], outputs: [], models: [{ id: 'image-example' }] };
+function imageNode(id: string, stage: number, started: string, now: string): JsonObject {
+  return { id, state: stage >= 2 ? 'finished' : 'running', started_at: started, completed_at: stage >= 2 ? now : null,
+    artifacts: [publishedImage(id, stage)], outputs: [], models: [{ id: 'image-example' }] };
 }
-function videoNode(stage: number, fail: boolean, started: string, now: string): JsonObject {
+function videoNode(id: string, stage: number, fail: boolean, started: string, now: string): JsonObject {
   const state = stage >= 2 ? finalState(stage, fail) : 'planned';
-  return { id: 'clip', state, started_at: stage >= 2 ? started : null, completed_at: stage >= 3 ? now : null,
+  return { id, state, started_at: stage >= 2 ? started : null, completed_at: stage >= 3 ? now : null,
     outputs: stage >= 3 && !fail ? [{ name: 'summary', value: 'Video render complete' }] : [] };
 }
-function liveEvents(stage: number, started: string, now: string): StudioRun['events'] {
-  if (stage === 1) return [{ sequence: 1, type: 'node_started', node_id: 'render', state: 'running', created_at: started },
-    { sequence: 2, type: 'node_progress', node_id: 'render', state: 'running', progress: { phase: 'generating', current: 7, total: 20, unit: 'steps' }, created_at: now }];
-  if (stage === 2) return [{ sequence: 3, type: 'node_started', node_id: 'clip', state: 'running', created_at: now },
-    { sequence: 4, type: 'node_progress', node_id: 'clip', state: 'running', progress: { phase: 'encoding' }, created_at: now }];
+function liveEvents(first: string, second: string | undefined, stage: number, started: string, now: string): StudioRun['events'] {
+  if (stage === 1) return [{ sequence: 1, type: 'node_started', node_id: first, state: 'running', created_at: started },
+    { sequence: 2, type: 'node_progress', node_id: first, state: 'running', progress: { phase: 'generating', current: 7, total: 20, unit: 'steps' }, created_at: now }];
+  if (stage === 2 && second) return [{ sequence: 3, type: 'node_started', node_id: second, state: 'running', created_at: now },
+    { sequence: 4, type: 'node_progress', node_id: second, state: 'running', progress: { phase: 'encoding' }, created_at: now }];
   return [];
 }
 
-function publishedImage(stage: number) {
+function publishedImage(id: string, stage: number) {
   const digest = (stage >= 2 ? 'a' : 'b').repeat(64);
-  return { name: `_live-render-${digest}`, path: `.relay-publications/${digest}`,
+  return { name: `_live-${id}-${digest}`, path: `.relay-publications/${digest}`,
     sha256: digest, content_type: 'image/svg+xml', kind: stage >= 2 ? 'graph.node-output' : 'graph.preview' };
 }

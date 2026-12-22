@@ -3,12 +3,14 @@ import {
   AlignHorizontalJustifyCenter,
   AlignVerticalJustifyCenter,
   AppWindow,
-  BookmarkPlus,
-  Columns2,
-  Check,
   ArrowRight,
+  BookmarkPlus,
+  Check,
+  ClipboardCheck,
   CloudCog,
+  Columns2,
   Command,
+  Copy,
   Download,
   FileJson2,
   FolderOpen,
@@ -16,13 +18,11 @@ import {
   LayoutGrid,
   LibraryBig,
   ListChecks,
-  LogOut,
   Play,
   Plus,
   Redo2,
-  RotateCw,
   Save,
-  Settings,
+  Search,
   SlidersHorizontal,
   Sparkles,
   StickyNote,
@@ -31,19 +31,23 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import { ReactFlowProvider } from '@xyflow/react';
+import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
 
-import { AppView, type AppVariation } from './components/AppView';
+import type { AppVariation } from './components/AppResults';
+import { AppView } from './components/AppView';
 import { BoardView } from './components/BoardView';
 import { ModelInstallSheet } from './components/ModelInstallSheet';
-import { buildVariationInputs, variationValues, type VariationCandidate } from './app-mode';
+import { appSetup, applyAppSetup, buildVariationInputs, variationValues, type VariationCandidate } from './app-mode';
+import { copyNodes, PASTE_OFFSET, pasteNodes, type GraphFragment } from './clipboard';
+import { connectSuggestion, exposeArgument, exposeResult, wireField, wireSuggestions, type LooseWire } from './connections';
 import { buildModelVariants, executorsWithModel, missingModels, parseInstalledModels, parseInstalledModelsByExecutor, parseLocalModelInventory } from './models';
 import { CloudLanding } from './components/CloudLanding';
 import { CommandPalette, type PaletteGroup } from './components/CommandPalette';
 import { DiagnosticsDrawer } from './components/DiagnosticsDrawer';
 import { DesktopSetup } from './components/DesktopSetup';
 import { DesktopTools } from './components/DesktopTools';
-import { GraphCanvas, type CanvasPosition } from './components/GraphCanvas';
+import { CanvasMenu } from './components/CanvasMenu';
+import { GraphCanvas, type CanvasMenuRequest, type CanvasPosition } from './components/GraphCanvas';
 import { HelpOverlay } from './components/HelpOverlay';
 import { Inspector } from './components/Inspector';
 import { Library } from './components/Library';
@@ -51,7 +55,12 @@ import { ProgramView } from './components/ProgramView';
 import { PrepareView } from './components/PrepareView';
 import { RunsView } from './components/RunsView';
 import { TemplateForm } from './components/TemplateForm';
-import { ToastStack, type ToastItem } from './components/Toasts';
+import { FileDialogs, type SaveRequest } from './components/FileDialogs';
+import { ReadinessChip } from './components/ReadinessChip';
+import { StartScreen } from './components/StartScreen';
+import { ToastStack } from './components/Toasts';
+import { Topbar } from './components/Topbar';
+import { WorkflowTitle } from './components/WorkflowTitle';
 import {
   addCatalogNode,
   addEditorGroup,
@@ -65,11 +74,17 @@ import {
   commandPayload,
   createGraph,
   createSidecar,
+  editorGroupName,
   editorGroupNodeId,
+  editorNoteName,
   editorNoteNodeId,
+  graphInputName,
+  graphInputNodeId,
+  graphOutputName,
   layoutEditorNodes,
   inlineMaterialNode,
   promoteNodeArgument,
+  referencesIn,
   renameGraphInput,
   renameGraphOutput,
   renameNode,
@@ -87,7 +102,16 @@ import {
   type DeleteRequest,
 } from './document-edits';
 import { CloudRuntime, type SharedAppVersion } from './cloud-runtime';
-import { captureRunSource } from './canvas-execution';
+import { captureRunSource, runActive } from './canvas-execution';
+import { saveBlob } from './media';
+import { freePosition, nextNodePosition } from './placement';
+import { isApplePlatform, shortcutLabel } from './platform';
+import { isBlankDocument, projectSlug } from './project-paths';
+import { readinessIssues, runBlockers, type ReadinessIssue } from './readiness';
+import { shortcutCommand, shortcutView, type ShortcutCommand } from './shortcuts';
+import { buildStarter, type StarterGoal } from './starters';
+import { useDocumentGuard } from './use-document-guard';
+import { useToasts, type PushToast } from './use-toasts';
 import { useCanvasRun } from './use-canvas-run';
 import { prettyJson, useDraft } from './use-draft';
 import { removeBoardOutput, saveBoardOutput } from './creative-board';
@@ -102,7 +126,7 @@ import {
   type DesktopStatus,
   type StudioRuntime,
 } from './runtime';
-import { coerceViewForMode, loadStoredMode, storeMode, type StudioMode, type StudioView } from './ui';
+import { coerceViewForMode, loadStoredMode, storeMode, targetLabel, type StudioMode, type StudioView } from './ui';
 import type {
   CatalogEntry,
   CommandDocument,
@@ -113,6 +137,7 @@ import type {
   JsonValue,
   ModelPull,
   ProjectSummary,
+  StudioDocument,
   StudioRun,
   TemplateEntry,
   WorkflowGraph,
@@ -171,10 +196,6 @@ function commandDiagnostics(document: CommandDocument<JsonValue>, operation: str
   return [{ severity: 'blocker', title: `${operation} failed`, message: document.stderr || document.stdout || 'Command failed.' }];
 }
 
-function slug(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'workflow';
-}
-
 function readFlag(key: string): boolean {
   try { return window.localStorage.getItem(key) === '1'; } catch { return false; }
 }
@@ -190,8 +211,8 @@ function workspaceShellClass(
   focusCanvas: boolean, selectedNodeCount: number, selectedInputName: string | null,
   selectedOutputName: string | null, selectedEditorItemId: string | null,
 ): string {
-  const hasSelection = Boolean(selectedNodeCount || selectedInputName || selectedOutputName || selectedEditorItemId);
-  return `app-shell mode-${mode}${leftCollapsed ? ' left-collapsed' : ''}${rightCollapsed ? ' right-collapsed' : ''}${view === 'canvas' && mode === 'easy' && focusCanvas ? ' canvas-focused' : ''}${hasSelection ? ' canvas-has-selection' : ''}`;
+  const hasSelection = view === 'canvas' && Boolean(selectedNodeCount || selectedInputName || selectedOutputName || selectedEditorItemId);
+  return `app-shell mode-${mode}${leftCollapsed ? ' left-collapsed' : ''}${rightCollapsed ? ' right-collapsed' : ''}${mode === 'easy' && focusCanvas ? ' canvas-focused' : ''}${hasSelection ? ' canvas-has-selection' : ''}`;
 }
 function CanvasFocusToggle({ mode, focusCanvas, onToggle }: {
   mode: StudioMode; focusCanvas: boolean; onToggle: () => void;
@@ -206,56 +227,73 @@ function editableShortcutTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.matches('input, textarea, select, [contenteditable="true"]');
 }
 
-interface ShortcutActions {
-  openPalette: () => void;
-  saveProject: () => void;
-  runGraph: () => void;
-  undo: () => void;
-  redo: () => void;
+interface ShortcutActions extends Record<ShortcutCommand, () => boolean | void> {
   closePalette: () => void;
   closeHelp: () => void;
   toggleHelp: () => void;
   setView: (view: StudioView) => void;
-  refreshRuns: () => void;
 }
 
-const baseShortcutViews: Partial<Record<string, StudioView>> = { '1': 'canvas', '5': 'runs' };
-const proShortcutViews: Partial<Record<string, StudioView>> = { '2': 'program', '3': 'json', '4': 'prepare' };
-
-function shortcutView(key: string, mode: StudioMode): StudioView | undefined {
-  return baseShortcutViews[key] ?? (mode === 'pro' ? proShortcutViews[key] : undefined);
+function selectingText(target: EventTarget | null): boolean {
+  return editableShortcutTarget(target) || Boolean(window.getSelection()?.toString());
 }
 
-function handleCommandShortcut(event: KeyboardEvent, actions: ShortcutActions): boolean {
-  if (!event.metaKey && !event.ctrlKey) return false;
-  const key = event.key.toLowerCase();
-  if (key === 'k') actions.openPalette();
-  else if (key === 's') actions.saveProject();
-  else if (key === 'enter') actions.runGraph();
-  else if (key === 'z' && !editableShortcutTarget(event.target)) {
-    if (event.shiftKey) actions.redo();
-    else actions.undo();
-  } else return false;
+function handleCommandShortcut(event: KeyboardEvent, view: StudioView, actions: ShortcutActions): boolean {
+  const command = shortcutCommand({
+    key: event.key, meta: event.metaKey, ctrl: event.ctrlKey, shift: event.shiftKey,
+    editingText: selectingText(event.target), view, apple: isApplePlatform(),
+  });
+  // A command that had nothing to act on, such as copying no nodes, leaves the
+  // key press to the browser.
+  if (!command || actions[command]() === false) return false;
   event.preventDefault();
   return true;
 }
 
 function handleViewShortcut(event: KeyboardEvent, mode: StudioMode, actions: ShortcutActions): void {
-  if (window.document.querySelector('dialog[open]')) return;
   if (event.key === 'Escape') {
     actions.closeHelp();
     actions.closePalette();
     return;
   }
-  if (editableShortcutTarget(event.target)) return;
+  if (editableShortcutTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
   if (event.key === '?') {
     actions.toggleHelp();
     return;
   }
   const view = shortcutView(event.key, mode);
-  if (!view) return;
-  actions.setView(view);
-  if (view === 'runs') actions.refreshRuns();
+  if (view) actions.setView(view);
+}
+
+/** Tells someone looking elsewhere that a run they started has ended. */
+function announceRun(run: StudioRun, name: string, push: PushToast, show: (view: StudioView) => void): void {
+  if (run.state === 'finished') push('success', 'Run finished', name, { label: 'See results', run: () => show('app') });
+  else if (run.state === 'failed') push('error', 'Run failed', name, { label: 'See why', run: () => show('runs') });
+}
+
+function windowTitle(name: string, state: string | undefined): string {
+  const prefix = state && runActive(state) ? '◌ ' : state === 'failed' ? '✕ ' : '';
+  return `${prefix}${name} · Graph Studio`;
+}
+
+const isWorkflowNodeId = (id: string): boolean => !graphInputName(id) && !graphOutputName(id) && !editorGroupName(id) && !editorNoteName(id);
+
+function menuTarget({ elementId }: CanvasMenuRequest): 'node' | 'card' | 'pane' {
+  if (!elementId) return 'pane';
+  return isWorkflowNodeId(elementId) ? 'node' : 'card';
+}
+
+interface RunOptions { keepView?: boolean; executor?: string }
+
+function elementRequest(id: string): DeleteRequest {
+  const request: DeleteRequest = { nodeIds: [], inputNames: [], outputNames: [], editorIds: [], edges: [] };
+  const inputName = graphInputName(id);
+  const outputName = graphOutputName(id);
+  if (inputName) request.inputNames.push(inputName);
+  else if (outputName) request.outputNames.push(outputName);
+  else if (editorGroupName(id) || editorNoteName(id)) request.editorIds.push(id);
+  else request.nodeIds.push(id);
+  return request;
 }
 
 /** The first missing model that another reachable executor has installed. */
@@ -366,8 +404,15 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteScope, setPaletteScope] = useState<PaletteScope>('all');
   const palettePosition = useRef<CanvasPosition | null>(null);
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const toastId = useRef(0);
+  // Set while the palette is finishing a wire that was dropped on empty canvas.
+  const [looseWire, setLooseWire] = useState<{ wire: LooseWire; at: CanvasPosition } | null>(null);
+  const [canvasMenu, setCanvasMenu] = useState<CanvasMenuRequest | null>(null);
+  const [clipboard, setClipboard] = useState<{ fragment: GraphFragment; pastes: number } | null>(null);
+  const [reveal, setReveal] = useState<{ ids: string[] } | null>(null);
+  // Remounts the canvas so an opened document starts from its own saved view.
+  const [documentRevision, setDocumentRevision] = useState(0);
+  const flowStore = useStoreApi();
+  const { toasts, pushToast, dismissToast } = useToasts();
   const [jsonText, setJsonText] = useDraft(graph, prettyJson);
   const [inputsText, setInputsText] = useDraft(inputs, prettyJson);
   const [jsonDocument, setJsonDocument] = useState<JsonDocument>('workflow');
@@ -376,6 +421,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   const [selectedRun, setSelectedRun] = useState<StudioRun | null>(null);
   const canvas = useCanvasRun(graph, inputs, runs, runtime);
   const trackCanvasRun = canvas.track;
+  const resetCanvasRun = canvas.reset;
   const loadCanvasArtifact = useCallback((id: string, path: string, contentType?: string) => runtime.artifactBlob(id, path, contentType), [runtime]);
   const loadInputAsset = useCallback((path: string, contentType?: string) => runtime.inputAssetBlob(path, contentType), [runtime]);
   const [variations, setVariations] = useState<AppVariation[]>([]);
@@ -408,12 +454,11 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   } | null>(null);
   const [publishDraft, setPublishDraft] = useState({ template_id: 'workflow-template', title: '', description: '', tags: '' });
   const [workflowToolsAvailable, setWorkflowToolsAvailable] = useState(false);
-  const [savePath, setSavePath] = useState('workflows/untitled');
+  const [saveRequest, setSaveRequest] = useState<SaveRequest | null>(null);
+  const [openListShown, setOpenListShown] = useState(false);
   const [comfyWorkflow, setComfyWorkflow] = useState<JsonValue | null>(null);
   const [comfyReport, setComfyReport] = useState<JsonValue | null>(null);
   const [comfyModel, setComfyModel] = useState('image-krea2-turbo');
-  const saveDialog = useRef<HTMLDialogElement>(null);
-  const openDialog = useRef<HTMLDialogElement>(null);
   const comfyDialog = useRef<HTMLDialogElement>(null);
   const templateDialog = useRef<HTMLDialogElement>(null);
   const publishDialog = useRef<HTMLDialogElement>(null);
@@ -424,21 +469,6 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   const comfyFile = useRef<HTMLInputElement>(null);
   const projectFile = useRef<HTMLInputElement>(null);
 
-
-  const pushToast = useCallback((tone: ToastItem['tone'], title: string, message?: string) => {
-    toastId.current += 1;
-    const id = toastId.current;
-    setToasts((current) => [...current.slice(-3), { id, tone, title, message }]);
-    window.setTimeout(
-      () => setToasts((current) => current.filter((item) => item.id !== id)),
-      tone === 'error' ? 6000 : 3600,
-    );
-  }, []);
-
-  const dismissToast = useCallback((id: number) => {
-    setToasts((current) => current.filter((item) => item.id !== id));
-  }, []);
-
   const showError = useCallback((title: string, error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     setDiagnosticTitle(title);
@@ -447,6 +477,30 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     pushToast('error', title, message);
   }, [pushToast]);
 
+  const clearSelection = useCallback(() => {
+    setSelectedNodeIds([]);
+    setSelectedInputName(null);
+    setSelectedOutputName(null);
+    setSelectedEditorItemId(null);
+  }, []);
+
+  /** The one place that swaps in another document. Guard it with `guard` when work could be lost. */
+  const openDocument = useCallback((next: StudioDocument, options: { saved: boolean; path?: string; view?: StudioView }) => {
+    resetCanvasRun();
+    replaceDocument(next, options.saved);
+    setProjectPath(options.path ?? null);
+    clearSelection();
+    setVariations([]);
+    setVariationField(null);
+    setAppRunId(null);
+    setDocumentRevision((current) => current + 1);
+    setView((current) => options.view ?? (current === 'app' ? 'app' : 'canvas'));
+  }, [clearSelection, replaceDocument, resetCanvasRun]);
+
+  const blank = useMemo(() => isBlankDocument(document), [document]);
+  const unsaved = useDocumentGuard(dirty && !blank);
+  const { guard } = unsaved;
+
   useEffect(() => {
     if (!(runtime instanceof CloudRuntime)) return;
     const share = new URLSearchParams(window.location.search).get('share');
@@ -454,14 +508,20 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     const match = /^([0-9a-f]{64})\.([0-9a-f-]{36})$/.exec(share);
     if (!match) return;
     loadedShare.current = share;
-    void runtime.loadSharedApp(match[1], match[2]).then((snapshot) => {
-      canvas.reset();
-      replaceDocument(snapshot, true);
-      setProjectPath(null);
-      setView('app');
+    void runtime.loadSharedApp(match[1], match[2]).then((snapshot) => guard(() => {
+      openDocument(snapshot, { saved: true, view: 'app' });
       pushToast('success', 'Shared app opened', 'Run it on your own paired executor, or save a copy to edit.');
-    }).catch((error: unknown) => showError('Could not open shared app', error));
-  }, [runtime, canvas, replaceDocument, pushToast, showError]);
+    })).catch((error: unknown) => showError('Could not open shared app', error));
+  }, [runtime, guard, openDocument, pushToast, showError]);
+
+  const refreshProjects = useCallback((): Promise<ProjectSummary[]> => runtime.projects()
+    .then(({ projects: found }) => {
+      setProjects(found);
+      return found;
+    })
+    // The start screen and save suggestions work without the list; opening it reports the error.
+    .catch(() => []), [runtime]);
+  useEffect(() => { void refreshProjects(); }, [refreshProjects]);
 
   const refreshRuns = useCallback(async () => {
     try {
@@ -614,18 +674,57 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     setSelectedOutputName(null);
   };
 
+  /** The middle of what is on screen, in canvas coordinates. */
+  const viewCentre = (): CanvasPosition | null => {
+    const { width, height, transform: [x, y, zoom] } = flowStore.getState();
+    return view === 'canvas' && width ? { x: (width / 2 - x) / zoom, y: (height / 2 - y) / zoom } : null;
+  };
+
+  const clearReveal = useCallback(() => setReveal(null), []);
+
+  const showNodes = (ids: string[]) => {
+    selectNodes(ids);
+    setView('canvas');
+    setReveal({ ids });
+  };
+
   const addNode = (entry: CatalogEntry, position?: CanvasPosition) => {
     const result = addCatalogNode(graph, sidecar, entry);
-    const nextSidecar = position ? {
-      ...result.sidecar,
-      nodes: {
-        ...result.sidecar.nodes,
-        [result.nodeId]: { x: Math.round(position.x), y: Math.round(position.y) },
-      },
-    } : result.sidecar;
-    commitDocument((current) => ({ ...current, graph: result.graph, sidecar: nextSidecar }));
-    selectNode(result.nodeId);
-    setView('canvas');
+    const { x, y } = position ?? nextNodePosition(sidecar, selectedNodeIds, viewCentre());
+    const nodes = { ...result.sidecar.nodes, [result.nodeId]: { x: Math.round(x), y: Math.round(y) } };
+    commitDocument((current) => ({ ...current, graph: result.graph, sidecar: { ...result.sidecar, nodes } }));
+    showNodes([result.nodeId]);
+  };
+
+  const copySelection = (): boolean => {
+    const fragment = copyNodes(document, selectedNodeIds);
+    if (fragment) setClipboard({ fragment, pastes: 0 });
+    return Boolean(fragment);
+  };
+
+  const paste = (fragment: GraphFragment, at?: CanvasPosition) => {
+    const result = pasteNodes(document, fragment, at);
+    commitDocument(result.document);
+    showNodes(result.nodeIds);
+  };
+
+  const pasteClipboard = (at?: CanvasPosition): boolean => {
+    if (!clipboard) return false;
+    // Each further paste steps away from the last, so copies never hide each other.
+    const offset = (clipboard.pastes + 1) * PASTE_OFFSET;
+    const corner = Object.values(clipboard.fragment.positions);
+    paste(clipboard.fragment, at ?? {
+      x: Math.min(...corner.map((position) => position.x)) + offset,
+      y: Math.min(...corner.map((position) => position.y)) + offset,
+    });
+    setClipboard({ ...clipboard, pastes: clipboard.pastes + 1 });
+    return true;
+  };
+
+  const duplicateSelection = (): boolean => {
+    const fragment = copyNodes(document, selectedNodeIds);
+    if (fragment) paste(fragment);
+    return Boolean(fragment);
   };
 
   const removeNodes = (ids: string[]) => {
@@ -634,6 +733,12 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   };
 
   const removeNode = (id: string) => removeNodes([id]);
+
+  const cutSelection = (): boolean => {
+    if (!copySelection()) return false;
+    removeNodes(selectedNodeIds);
+    return true;
+  };
 
   const updateNode = (node: WorkflowNode) =>
     setGraph({ ...graph, nodes: graph.nodes.map((candidate) => (candidate.id === node.id ? node : candidate)) });
@@ -754,6 +859,10 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     commitDocument((current) => ({ ...current, sidecar: moveElements(current.sidecar, moved) }));
   }, [commitDocument]);
 
+  const nudgeCanvasElements = useCallback((moved: { id: string; position: CanvasPosition }[]) => {
+    commitDocument((current) => ({ ...current, sidecar: moveElements(current.sidecar, moved) }), 'nudge');
+  }, [commitDocument]);
+
   const setViewport = useCallback((viewport: EditorSidecar['viewport']) => {
     commitDocument((current) => ({ ...current, sidecar: { ...current.sidecar, viewport } }));
   }, [commitDocument]);
@@ -822,10 +931,9 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
 
   const addPreset = (preset: SavedPreset, position?: CanvasPosition) => {
     try {
-      const result = insertPreset(graph, sidecar, preset, position ?? { x: 120, y: 120 });
+      const result = insertPreset(graph, sidecar, preset, position ?? freePosition(sidecar, viewCentre() ?? { x: 120, y: 120 }));
       commitDocument((current) => ({ ...current, graph: result.graph, sidecar: result.sidecar }));
-      selectNodes(result.nodeIds);
-      setView('canvas');
+      showNodes(result.nodeIds);
       pushToast('success', 'Preset added', preset.title);
     } catch (error) { showError('Could not add preset', error); }
   };
@@ -897,61 +1005,63 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     }
   };
 
-  const newWorkflow = () => {
-    canvas.reset();
-    replaceDocument({ graph: createGraph(), inputs: {}, sidecar: createSidecar() }, true);
-    setProjectPath(null);
-    setSelectedNodeIds([]);
-    setSelectedInputName(null);
-    setSelectedOutputName(null);
-    setSelectedEditorItemId(null);
-    setView('canvas');
-  };
+  const newWorkflow = () => guard(() => {
+    openDocument({ graph: createGraph(), inputs: {}, sidecar: createSidecar() }, { saved: true, view: 'canvas' });
+  });
 
-  const saveProject = useCallback(async (path = projectPath) => {
-    if (!path) {
-      setSavePath(`workflows/${slug(graph.name)}`);
-      saveDialog.current?.showModal();
-      return;
-    }
-    if (!beginExclusive('Saving')) return;
-    const savedDocument = { graph, inputs, sidecar, program };
+  /** Writes the document and reports whether it is now safely on disk. */
+  const writeProject = useCallback(async (path: string, name = graph.name): Promise<boolean> => {
+    if (!beginExclusive('Saving')) return false;
+    const savedDocument = { graph: name === graph.name ? graph : { ...graph, name }, inputs, sidecar, program };
     try {
       await runtime.saveProject({ path, ...savedDocument });
       setProjectPath(path);
+      if (name !== graph.name) commitDocument((current) => ({ ...current, graph: { ...current.graph, name } }));
       markSaved(savedDocument);
       setDiagnosticTitle('Saved');
       setDiagnostics([{ severity: 'success', title: 'Project saved', message: path }]);
       pushToast('success', 'Workflow saved', path);
+      void refreshProjects();
+      return true;
     } catch (error) {
       showError('Save failed', error);
+      return false;
     } finally {
       endExclusive();
     }
-  }, [beginExclusive, endExclusive, graph, inputs, markSaved, program, projectPath, pushToast, runtime, showError, sidecar]);
+  }, [beginExclusive, commitDocument, endExclusive, graph, inputs, markSaved, program, pushToast, refreshProjects, runtime, showError, sidecar]);
 
-  const openProjects = async () => {
+  const chooseSaveTarget = useCallback(async (copy: boolean, then: (() => void) | null = null) => {
+    // Fetched every time: the list is what stops a save from replacing another project.
+    setSaveRequest({ projects: await refreshProjects(), copy, then });
+  }, [refreshProjects]);
+
+  const saveProject = useCallback(async () => {
+    if (projectPath) await writeProject(projectPath);
+    else await chooseSaveTarget(false);
+  }, [chooseSaveTarget, projectPath, writeProject]);
+
+  const saveBeforeReplacing = async () => {
+    const next = unsaved.take();
+    if (!projectPath) await chooseSaveTarget(false, next);
+    else if (await writeProject(projectPath)) next?.();
+  };
+
+  const openProjects = useCallback(async () => {
     try {
       const result = await runtime.projects();
       setProjects(result.projects);
-      openDialog.current?.showModal();
+      setOpenListShown(true);
     } catch (error) {
       showError('Could not load the project list', error);
     }
-  };
+  }, [runtime, showError]);
 
   const loadProject = async (path: string) => {
     setBusy('Opening');
     try {
       const project = await runtime.loadProject(path);
-      canvas.reset();
-      replaceDocument({ graph: project.graph, inputs: project.inputs, sidecar: project.sidecar, program: project.program }, true);
-      setProjectPath(path);
-      setSelectedNodeIds([]);
-      setSelectedInputName(null);
-      setSelectedOutputName(null);
-      setSelectedEditorItemId(null);
-      openDialog.current?.close();
+      openDocument({ graph: project.graph, inputs: project.inputs, sidecar: project.sidecar, program: project.program }, { saved: true, path });
       pushToast('success', 'Workflow opened', path);
     } catch (error) {
       showError('Open failed', error);
@@ -960,20 +1070,20 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     }
   };
 
+  const openProject = (path: string) => {
+    setOpenListShown(false);
+    guard(() => void loadProject(path));
+  };
+
   const exportProject = async () => {
     setBusy('Exporting');
     try {
       const packageDocument = await runtime.exportProject({ graph, inputs, sidecar, program });
-      const blob = new Blob([`${JSON.stringify(packageDocument, null, 2)}\n`], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const anchor = window.document.createElement('a');
-      anchor.href = url;
-      anchor.download = `${slug(graph.name)}.meregraph.json`;
-      anchor.click();
-      URL.revokeObjectURL(url);
+      const name = `${projectSlug(graph.name)}.meregraph.json`;
+      saveBlob(new Blob([`${JSON.stringify(packageDocument, null, 2)}\n`], { type: 'application/json' }), name);
       setDiagnosticTitle('Exported');
-      setDiagnostics([{ severity: 'success', title: 'Project exported', message: anchor.download }]);
-      pushToast('success', 'Project exported', anchor.download);
+      setDiagnostics([{ severity: 'success', title: 'Project exported', message: name }]);
+      pushToast('success', 'Project exported', name);
     } catch (error) {
       showError('Export failed', error);
     } finally {
@@ -1018,17 +1128,10 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     setBusy('Importing');
     try {
       const project = await runtime.importProject(parseJsonValue(await file.text(), file.name));
-      canvas.reset();
-      replaceDocument(
+      openDocument(
         { graph: project.graph, inputs: project.inputs, sidecar: project.sidecar, program: project.program },
-        false,
+        { saved: false, view: 'canvas' },
       );
-      setProjectPath(null);
-      setSelectedNodeIds([]);
-      setSelectedInputName(null);
-      setSelectedOutputName(null);
-      setSelectedEditorItemId(null);
-      setView('canvas');
       setDiagnosticTitle('Imported');
       setDiagnostics([{ severity: 'success', title: 'Project imported', message: file.name }]);
       pushToast('success', 'Project imported', file.name);
@@ -1060,24 +1163,18 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     }
   };
 
-  const applyTemplate = () => {
+  const applyTemplate = () => guard(() => {
     if (!templateDraft) return;
-    canvas.reset();
-    replaceDocument({ graph: templateDraft.graph, inputs: templateDraft.inputs, sidecar: templateDraft.sidecar }, false);
-    setProjectPath(null);
-    setSelectedNodeIds([]);
-    setSelectedInputName(null);
-    setSelectedOutputName(null);
-    setSelectedEditorItemId(null);
+    openDocument({ graph: templateDraft.graph, inputs: templateDraft.inputs, sidecar: templateDraft.sidecar }, { saved: false });
     setDiagnosticTitle('Template loaded');
     setDiagnostics([{ severity: 'success', title: 'Template loaded', message: templateDraft.id }]);
     pushToast('success', 'Template loaded', templateDraft.graph.name);
     templateDialog.current?.close();
-  };
+  });
 
   const openPublishTemplate = () => {
     setPublishDraft({
-      template_id: slug(graph.name),
+      template_id: projectSlug(graph.name),
       title: graph.name,
       description: `Reusable ${graph.name} workflow.`,
       tags: '',
@@ -1128,13 +1225,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     setBusy('Importing workflow');
     try {
       const imported = await runtime.importComfy(comfyWorkflow, comfyModel);
-      canvas.reset();
-      replaceDocument({ graph: imported.graph, inputs: imported.inputs, sidecar: imported.sidecar }, false);
-      setProjectPath(null);
-      setSelectedNodeIds([]);
-      setSelectedInputName(null);
-      setSelectedOutputName(null);
-      setSelectedEditorItemId(null);
+      openDocument({ graph: imported.graph, inputs: imported.inputs, sidecar: imported.sidecar }, { saved: false });
       setDiagnosticTitle('Comfy import');
       setDiagnostics(commandDiagnostics(imported.document, 'Comfy import'));
       setDrawerOpen(true);
@@ -1199,34 +1290,93 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     }
   };
 
-  const runGraph = useCallback(async (options?: { keepView?: boolean; executor?: string }) => {
+  // Models installed on the selected executor — scopes the node chip and the App
+  // view to the target you'll actually run on.
+  const installedOnTarget = installedByExecutor[executor] ?? EMPTY_MODELS;
+  const issues = useMemo(
+    () => readinessIssues(document, catalog, availableModels.length ? installedByExecutor[executor] ?? null : null),
+    [availableModels.length, catalog, document, executor, installedByExecutor],
+  );
+
+  const submitRun = useCallback(async (source: Pick<StudioDocument, 'graph' | 'inputs'>, options?: RunOptions) => {
     const target = options?.executor ?? executor;
     if (!beginExclusive('Submitting')) return;
     try {
       if (options?.executor && options.executor !== executor) setExecutor(options.executor);
-      const captured = await captureRunSource(graph, inputs);
-      const run = await runtime.startRun(graph, inputs, target);
+      const captured = await captureRunSource(source.graph, source.inputs);
+      const run = await runtime.startRun(source.graph, source.inputs, target);
       trackCanvasRun(run, captured);
       setRuns((current) => [run, ...current.filter((item) => item.id !== run.id)]);
       setSelectedRun(run);
       if (options?.keepView) setAppRunId(run.id);
       else setView('canvas');
-      pushToast('info', 'Run started', `${graph.name} on ${target}`);
+      pushToast('info', 'Run started', `${source.graph.name} on ${targetLabel(target)}`);
     } catch (error) {
       showError('Run failed', error);
     } finally {
       endExclusive();
     }
-  }, [beginExclusive, endExclusive, executor, graph, inputs, pushToast, runtime, showError, trackCanvasRun]);
+  }, [beginExclusive, endExclusive, executor, pushToast, runtime, showError, trackCanvasRun]);
+
+  const startWorkflow = (goal: StarterGoal, prompt: string, run: boolean) => guard(() => {
+    const next = buildStarter(goal, prompt);
+    openDocument(next, { saved: false, view: run ? 'app' : 'canvas' });
+    if (run) void submitRun(next, { keepView: true });
+  });
+
+  const showIssue = useCallback((issue: ReadinessIssue) => {
+    if (issue.nodeId) {
+      selectNodes([issue.nodeId]);
+      setReveal({ ids: [issue.nodeId] });
+    } else if (issue.inputName) {
+      clearSelection();
+      setSelectedInputName(issue.inputName);
+      setReveal({ ids: [graphInputNodeId(issue.inputName)] });
+    }
+    setView('canvas');
+  }, [clearSelection, selectNodes]);
+
+  /** Stops a run that is certain to be rejected and points at what is missing. */
+  const runGraph = useCallback(async (options?: RunOptions) => {
+    const [blocker] = runBlockers(issues);
+    if (!blocker) {
+      await submitRun({ graph, inputs }, options);
+    } else if (!graph.nodes.length) {
+      setView('canvas');
+      pushToast('info', 'Nothing to run yet', 'Say what you want to make, or add a node.');
+    } else {
+      // The App form already shows its own empty fields.
+      if (!options?.keepView || blocker.nodeId) showIssue(blocker);
+      pushToast('info', 'One thing before you can run', blocker.title, {
+        label: 'Run anyway', run: () => void submitRun({ graph, inputs }, options),
+      });
+    }
+  }, [graph, inputs, issues, pushToast, showIssue, submitRun]);
 
   const appRunning = Boolean(
-    appRunId && selectedRun?.id === appRunId
-    && ['starting', 'running', 'submitting', 'queued', 'assigned'].includes(selectedRun.state),
+    appRunId && canvas.run?.id === appRunId && runActive(canvas.run.state),
   );
 
-  // Models installed on the selected executor — scopes the node chip and the App
-  // view to the target you'll actually run on.
-  const installedOnTarget = installedByExecutor[executor] ?? EMPTY_MODELS;
+  const showCanvasRun = () => {
+    if (canvas.run) setSelectedRun(canvas.run);
+    setView('runs');
+  };
+  const setup = useMemo(() => appSetup(graph, catalog), [catalog, graph]);
+
+  // Say how a run ended when its result is not already on screen.
+  const announced = useRef<{ id: string; state: string } | null>(null);
+  useEffect(() => {
+    const run = canvas.run;
+    const previous = announced.current;
+    announced.current = run ? { id: run.id, state: run.state } : null;
+    if (!run || previous?.id !== run.id || !runActive(previous.state) || runActive(run.state)) return;
+    if (view !== 'canvas' && view !== 'app') announceRun(run, graph.name, pushToast, setView);
+  }, [canvas.run, graph.name, pushToast, view]);
+
+  useEffect(() => {
+    window.document.title = windowTitle(graph.name, canvas.run?.state);
+  }, [canvas.run?.state, graph.name]);
+
   const appMissingModels = useMemo(
     () => (availableModels.length ? missingModels(graph, installedOnTarget) : []),
     [availableModels.length, graph, installedOnTarget],
@@ -1245,7 +1395,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       setVariations(started.map((run, index) => ({ label: values[index]?.label ?? `#${index + 1}`, run })));
       setVariationField(candidate.name);
       setRuns((current) => [...started, ...current.filter((item) => !started.some((run) => run.id === item.id))]);
-      pushToast('info', `Running ${started.length} variations`, `Varying ${candidate.label} on ${executor}`);
+      pushToast('info', `Running ${started.length} variations`, `Varying ${candidate.label} on ${targetLabel(executor)}`);
     } catch (error) {
       showError('Variations failed', error);
     } finally {
@@ -1267,7 +1417,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       setVariationField('model');
       setRuns((current) => [...started, ...current.filter((item) => !started.some((run) => run.id === item.id))]);
       setView('app');
-      pushToast('info', `Comparing ${started.length} models`, `on ${executor}`);
+      pushToast('info', `Comparing ${started.length} models`, `on ${targetLabel(executor)}`);
     } catch (error) {
       showError('Model comparison failed', error);
     } finally {
@@ -1466,12 +1616,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   const downloadJson = () => {
     const text = jsonDocument === 'workflow' ? jsonText : inputsText;
     const suffix = jsonDocument === 'workflow' ? 'workflow' : 'inputs';
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-    const anchor = window.document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${slug(graph.name)}.${suffix}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    saveBlob(new Blob([text], { type: 'application/json' }), `${projectSlug(graph.name)}.${suffix}.json`);
   };
 
   const switchMode = useCallback((next: StudioMode) => {
@@ -1494,22 +1639,53 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     setPaletteOpen(true);
   }, []);
 
+  const finishWire = useCallback((wire: LooseWire, position: CanvasPosition) => {
+    setLooseWire({ wire, at: position });
+    openPalette('nodes', position);
+  }, [openPalette]);
+
   const closePalette = useCallback(() => {
     setPaletteOpen(false);
-    palettePosition.current = null;
+    setLooseWire(null);
   }, []);
 
   const edgeCount = useMemo(
     () => graph.nodes.reduce(
       (count, node) => count + Object.values(node.arguments).filter(
-        (value) => value && typeof value === 'object' && '$ref' in value && typeof value.$ref === 'string' && value.$ref.startsWith('nodes.'),
+        (value) => referencesIn(value).length > 0,
       ).length + (node.depends_on?.length ?? 0),
       Object.keys(graph.outputs).length,
     ),
     [graph.nodes, graph.outputs],
   );
 
+  /** What a dropped wire can become: a workflow input or result, or a compatible node. */
+  const wireGroups = (wire: LooseWire, at: CanvasPosition): PaletteGroup[] => {
+    const field = wireField(graph, catalog, wire);
+    const ends = wire.from === 'source'
+      ? { id: 'result', title: 'Show as a result', subtitle: 'Declare it as something this workflow makes', icon: <ArrowRight size={14} />,
+        run: () => { const next = exposeResult(document, wire.nodeId, wire.handle, at); commitDocument(next.document); selectOutput(next.name); } }
+      : field ? { id: 'ask', title: 'Ask for it each run', subtitle: 'Create a workflow input that appears as a form field in App', icon: <AppWindow size={14} />,
+        run: () => { const next = exposeArgument(document, wire.nodeId, field, at); commitDocument(next.document); selectInput(next.name); } } : null;
+    return [
+      ...(ends && !graphInputName(wire.nodeId) ? [{ title: 'Connect to', items: [ends] }] : []),
+      { title: 'Add a connected node', items: wireSuggestions(graph, catalog, wire).map((suggestion) => ({
+        id: `wire:${suggestion.entry.kind}:${suggestion.entry.provider?.id ?? ''}`,
+        title: suggestion.entry.title,
+        subtitle: `${wire.from === 'source' ? 'Into' : 'From'} ${suggestion.field.name}`,
+        keywords: `${suggestion.entry.kind} ${suggestion.entry.category ?? ''}`,
+        icon: <Plus size={14} />,
+        run: () => {
+          const next = connectSuggestion(document, wire, suggestion, at);
+          commitDocument(next.document);
+          showNodes([next.nodeId]);
+        },
+      })) },
+    ];
+  };
+
   const paletteGroups: PaletteGroup[] = (() => {
+    if (looseWire) return wireGroups(looseWire.wire, looseWire.at);
     const nodeGroup: PaletteGroup = {
       title: 'Add node',
       items: catalog.map((entry) => ({
@@ -1525,22 +1701,25 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     const actions: PaletteGroup = {
       title: 'Actions',
       items: [
-        { id: 'run', title: 'Run workflow', subtitle: `on ${executor}`, hint: '⌘⏎', icon: <Play size={14} />, run: () => void runGraph() },
+        { id: 'run', title: 'Run workflow', subtitle: `on ${targetLabel(executor)}`, hint: shortcutLabel('mod+enter'), icon: <Play size={14} />, run: () => void runGraph() },
         { id: 'app', title: 'Run as app', subtitle: 'Run the workflow with a form and view the results', icon: <AppWindow size={14} />, run: () => setView('app') },
-        { id: 'validate', title: mode === 'easy' ? 'Check workflow' : 'Validate workflow', icon: <Check size={14} />, run: () => void checkGraph('validate') },
+        { id: 'validate', title: mode === 'easy' ? 'Check workflow' : 'Validate workflow', icon: <ClipboardCheck size={14} />, run: () => void checkGraph('validate') },
         ...(mode === 'pro' ? [
           { id: 'preflight', title: 'Preflight executor', subtitle: executor, icon: <CloudCog size={14} />, run: () => void checkGraph('preflight') },
           { id: 'program', title: 'Open program editor', icon: <Frame size={14} />, run: () => setView('program') },
           { id: 'prepare', title: 'Open Prepare', icon: <CloudCog size={14} />, run: () => setView('prepare') },
           { id: 'json', title: 'Open workflow JSON', icon: <FileJson2 size={14} />, run: () => setView('json') },
         ] : []),
-        { id: 'save', title: 'Save workflow', hint: '⌘S', icon: <Save size={14} />, run: () => void saveProject() },
-        { id: 'open', title: 'Open workflow', icon: <FolderOpen size={14} />, run: () => void openProjects() },
+        { id: 'save', title: 'Save workflow', hint: shortcutLabel('mod+s'), icon: <Save size={14} />, run: () => void saveProject() },
+        { id: 'save-as', title: 'Save as a new workflow', keywords: 'duplicate copy', hint: shortcutLabel('shift+mod+s'), icon: <Copy size={14} />, run: () => void chooseSaveTarget(true) },
+        { id: 'open', title: 'Open workflow', hint: shortcutLabel('mod+o'), icon: <FolderOpen size={14} />, run: () => void openProjects() },
         { id: 'import-project', title: 'Import project file', icon: <Upload size={14} />, run: () => projectFile.current?.click() },
         { id: 'export-project', title: 'Export project file', icon: <Download size={14} />, run: () => void exportProject() },
         { id: 'new', title: 'New workflow', icon: <Plus size={14} />, run: newWorkflow },
-        { id: 'undo', title: 'Undo', hint: '⌘Z', icon: <Undo2 size={14} />, run: undo },
-        { id: 'redo', title: 'Redo', hint: '⇧⌘Z', icon: <Redo2 size={14} />, run: redo },
+        { id: 'tidy', title: 'Tidy up the layout', keywords: 'auto arrange', icon: <LayoutGrid size={14} />, run: autoLayout },
+        { id: 'note', title: 'Add a note', icon: <StickyNote size={14} />, run: addNote },
+        { id: 'undo', title: 'Undo', hint: shortcutLabel('mod+z'), icon: <Undo2 size={14} />, run: undo },
+        { id: 'redo', title: 'Redo', hint: shortcutLabel('shift+mod+z'), icon: <Redo2 size={14} />, run: redo },
         {
           id: 'mode',
           title: mode === 'easy' ? 'Switch to Pro mode' : 'Switch to Easy mode',
@@ -1565,25 +1744,82 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     return [actions, nodeGroup, ...(templates.length ? [templateGroup] : [])];
   })();
 
+  const showView = (next: StudioView) => {
+    setView(next);
+    if (next === 'runs') void refreshRuns();
+  };
+
+  const keyActions: ShortcutActions = {
+    palette: () => openPalette(),
+    save: () => { void saveProject(); },
+    saveAs: () => { void chooseSaveTarget(true); },
+    open: () => { void openProjects(); },
+    run: () => { void runGraph(); },
+    undo,
+    redo,
+    copy: copySelection,
+    cut: cutSelection,
+    paste: () => pasteClipboard(),
+    duplicate: duplicateSelection,
+    selectAll: () => selectNodes(graph.nodes.map((node) => node.id)),
+    closePalette,
+    closeHelp: () => setHelpOpen(false),
+    toggleHelp: () => setHelpOpen((current) => !current),
+    setView: showView,
+  };
+  // The listener is attached once and always sees the actions of the latest render.
+  const latestKeys = useRef({ actions: keyActions, mode, view });
+  useEffect(() => { latestKeys.current = { actions: keyActions, mode, view }; });
   useEffect(() => {
-    const actions: ShortcutActions = {
-      openPalette,
-      saveProject: () => { void saveProject(); },
-      runGraph: () => { void runGraph(); },
-      undo,
-      redo,
-      closePalette,
-      closeHelp: () => setHelpOpen(false),
-      toggleHelp: () => setHelpOpen((current) => !current),
-      setView,
-      refreshRuns: () => { void refreshRuns(); },
-    };
     const handleShortcut = (event: KeyboardEvent) => {
-      if (!handleCommandShortcut(event, actions)) handleViewShortcut(event, mode, actions);
+      if (window.document.querySelector('dialog[open]')) return;
+      const { actions, mode: currentMode, view: currentView } = latestKeys.current;
+      if (!handleCommandShortcut(event, currentView, actions)) handleViewShortcut(event, currentMode, actions);
     };
     window.addEventListener('keydown', handleShortcut);
     return () => window.removeEventListener('keydown', handleShortcut);
-  }, [closePalette, mode, openPalette, redo, refreshRuns, saveProject, runGraph, undo]);
+  }, []);
+
+  const openCanvasMenu = useCallback((request: CanvasMenuRequest) => {
+    const { elementId } = request;
+    if (elementId && isWorkflowNodeId(elementId)) {
+      setSelectedNodeIds((current) => (current.includes(elementId) ? current : [elementId]));
+    }
+    setCanvasMenu(request);
+  }, []);
+
+  const askPresetName = () => {
+    setPresetName(selectedNodeIds.length === 1 ? selectedNodeIds[0] : 'Saved group');
+    presetDialog.current?.showModal();
+  };
+
+  const canvasContextMenu = canvasMenu ? (
+    <CanvasMenu
+      target={menuTarget(canvasMenu)}
+      x={canvasMenu.x}
+      y={canvasMenu.y}
+      selectedCount={selectedNodeIds.length}
+      canPaste={clipboard !== null}
+      empty={!graph.nodes.length}
+      onClose={() => setCanvasMenu(null)}
+      commands={{
+        addNode: () => openPalette('nodes', canvasMenu.position),
+        addNote,
+        copy: () => { copySelection(); },
+        cut: () => { cutSelection(); },
+        paste: () => { pasteClipboard(canvasMenu.position); },
+        duplicate: () => { duplicateSelection(); },
+        selectAll: () => selectNodes(graph.nodes.map((node) => node.id)),
+        tidy: autoLayout,
+        group: groupSelection,
+        savePreset: askPresetName,
+        remove: () => {
+          const id = canvasMenu.elementId;
+          if (id) deleteCanvasElements(isWorkflowNodeId(id) ? { ...elementRequest(id), nodeIds: selectedNodeIds } : elementRequest(id));
+        },
+      }}
+    />
+  ) : null;
 
   const library = (
     <Library
@@ -1636,59 +1872,36 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       onSidecarChange={setSidecar}
       onSelectNodes={selectNodes}
       onDeleteEditorItem={(id) => removeEditorItems([id])}
+      selectionActions={{
+        duplicate: () => { duplicateSelection(); },
+        group: groupSelection,
+        savePreset: askPresetName,
+        remove: () => removeNodes(selectedNodeIds),
+      }}
     />
   );
 
   return (
     <div className={workspaceShellClass(mode, view, leftCollapsed, rightCollapsed, focusCanvas,
       selectedNodeIds.length, selectedInputName, selectedOutputName, selectedEditorItemId)}>
-      {(() => (
-      <header className="topbar">
-        <div className="brand-block">
-          <span className="brand-mark"><img src="/brand/mark.svg" alt="" /></span>
-          <span className="brand-copy"><strong>Graph Studio<span className="brand-period">.</span></strong><small>by mere.run</small></span>
-        </div>
-        <div className="command-bar" role="toolbar" aria-label="Workflow commands">
-          <button className="icon-button" onClick={newWorkflow} title="New workflow" aria-label="New workflow"><Plus size={15} /></button>
-          <button className="icon-button" onClick={() => void openProjects()} title="Open workflow" aria-label="Open workflow"><FolderOpen size={15} /></button>
-          <button className={`icon-button ${dirty ? 'attention' : ''}`} onClick={() => void saveProject()} title="Save workflow (⌘S)" aria-label="Save workflow"><Save size={15} /></button>
-          <button className="icon-button project-transfer" onClick={() => projectFile.current?.click()} title="Import project file" aria-label="Import project"><Upload size={15} /></button>
-          <button className="icon-button project-transfer" onClick={() => void exportProject()} title="Export project file" aria-label="Export project"><Download size={15} /></button>
-          <span className="toolbar-divider" />
-          <button className="icon-button" disabled={!canUndo} onClick={undo} title="Undo (⌘Z)" aria-label="Undo"><Undo2 size={15} /></button>
-          <button className="icon-button" disabled={!canRedo} onClick={redo} title="Redo (⇧⌘Z)" aria-label="Redo"><Redo2 size={15} /></button>
-          <span className="toolbar-divider" />
-          <button className="command-button" disabled={Boolean(busy)} onClick={() => void checkGraph('validate')}>
-            <Check size={14} /> {mode === 'easy' ? 'Check' : 'Validate'}
-          </button>
-          {mode === 'pro' ? (
-            <button className="command-button" disabled={Boolean(busy)} onClick={() => void checkGraph('preflight')}><CloudCog size={14} /> Preflight</button>
-          ) : null}
-          <label className="executor-picker" title={`Execution target: ${executor}`}>
-            <span>Target</span>
-            <select value={executor} onChange={(event) => setExecutor(event.target.value)} aria-label="Executor">
-              {executors.map((item) => <option key={item}>{item}</option>)}
-            </select>
-          </label>
-          <button className="command-button primary" disabled={Boolean(busy)} onClick={() => void runGraph()}><Play size={13} fill="currentColor" /> Run</button>
-        </div>
-        <div className="topbar-right">
-          {onOpenSettings ? <button className="icon-button ghost desktop-settings-button" onClick={onOpenSettings} title="Desktop settings" aria-label="Desktop settings"><Settings size={15} /></button> : null}
-          {onSignOut ? <button className="icon-button ghost desktop-settings-button" onClick={onSignOut} title="Sign out" aria-label="Sign out"><LogOut size={15} /></button> : null}
-          <div className="mode-toggle" role="radiogroup" aria-label="Editor mode">
-            <button role="radio" aria-checked={mode === 'easy'} className={mode === 'easy' ? 'active' : ''} onClick={() => switchMode('easy')} title="Easy mode"><Sparkles size={13} /> Easy</button>
-            <button role="radio" aria-checked={mode === 'pro'} className={mode === 'pro' ? 'active' : ''} onClick={() => switchMode('pro')} title="Pro mode"><SlidersHorizontal size={13} /> Pro</button>
-          </div>
-          <div className={`health ${health}`} title={busy ?? health}><span /><strong>{busy ?? (health === 'ready' ? 'Ready' : health === 'error' ? 'Error' : 'Connecting')}</strong></div>
-          {health === 'error' && !busy ? (
-            <button className="icon-button ghost health-retry" onClick={() => void loadEnvironment()} title="Reconnect and reload the catalog" aria-label="Reconnect">
-              <RotateCw size={14} />
-            </button>
-          ) : null}
-        </div>
-        {busy ? <span className="busy-bar" aria-hidden /> : null}
-      </header>
-      ))()}
+      <Topbar
+        {...{ mode, health, busy, dirty, canUndo, canRedo, executor, executors, onOpenSettings, onSignOut }}
+        empty={!graph.nodes.length}
+        onNew={newWorkflow}
+        onOpen={() => void openProjects()}
+        onSave={() => void saveProject()}
+        onSaveAs={() => void chooseSaveTarget(true)}
+        onImport={() => projectFile.current?.click()}
+        onExport={() => void exportProject()}
+        onUndo={undo}
+        onRedo={redo}
+        onCheck={() => void checkGraph('validate')}
+        onPreflight={() => void checkGraph('preflight')}
+        onExecutor={setExecutor}
+        onRun={() => void runGraph()}
+        onMode={switchMode}
+        onReconnect={() => void loadEnvironment()}
+      />
 
       {library}
 
@@ -1696,18 +1909,18 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       <main className="workspace">
         <div className="workspace-heading">
           <div className="workspace-identity">
-            <span className="workspace-eyebrow">Workspace <span aria-hidden="true">/</span> Workflow</span>
-            <h1 title={projectPath ?? graph.name}>{graph.name}</h1>
+            <span className="workspace-eyebrow">{projectPath ?? 'Not saved to a file yet'}</span>
+            <WorkflowTitle name={graph.name} location={projectPath} onRename={(name) => setGraph({ ...graph, name })} />
           </div>
-          <button className={`save-state ${dirty ? 'unsaved' : ''}`} onClick={() => void saveProject()} title="Save workflow (⌘S)">
+          <button className={`save-state ${dirty ? 'unsaved' : ''}`} onClick={() => void saveProject()} title={`Save workflow (${shortcutLabel('mod+s')})`}>
             {dirty ? <span className="save-dot" /> : <Check size={12} />}
-            {dirty ? 'Unsaved changes' : 'No changes'}
+            {dirty ? 'Unsaved changes' : projectPath ? 'Saved' : 'No changes'}
           </button>
         </div>
         {(() => (
         <div className="viewbar">
           <div className="segmented" role="tablist">
-            <button role="tab" aria-selected={view === 'app'} title="Run as app" className={viewTabClass(view, 'app', 'app-tab')} onClick={() => setView('app')}><AppWindow size={14} /> App</button>
+            <button role="tab" aria-selected={view === 'app'} title="App: a form with results (0)" className={viewTabClass(view, 'app', 'app-tab')} onClick={() => setView('app')}><AppWindow size={14} /> App</button>
             <button role="tab" aria-selected={view === 'canvas'} title="Canvas (1)" className={viewTabClass(view, 'canvas')} onClick={() => setView('canvas')}><Workflow size={14} /> Canvas</button>
             <button role="tab" aria-selected={view === 'board'} title="Comparison board" className={viewTabClass(view, 'board')} onClick={() => setView('board')}><Columns2 size={14} /> Board{sidecar.board?.length ? ` ${sidecar.board.length}` : ''}</button>
             {mode === 'pro' ? (
@@ -1719,21 +1932,28 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
             {mode === 'pro' ? (
               <button role="tab" aria-selected={view === 'prepare'} title="Prepare (4)" className={viewTabClass(view, 'prepare')} onClick={() => setView('prepare')}><CloudCog size={14} /> Prepare</button>
             ) : null}
-            <button role="tab" aria-selected={view === 'runs'} title="Runs (5)" className={viewTabClass(view, 'runs')} onClick={() => { setView('runs'); void refreshRuns(); }}><Play size={14} /> Runs</button>
+            <button role="tab" aria-selected={view === 'runs'} title="Runs (5)" className={viewTabClass(view, 'runs')} onClick={() => showView('runs')}><Play size={14} /> Runs</button>
             <button role="tab" aria-selected={view === 'catalog'} title="Library" className={viewTabClass(view, 'catalog', 'mobile-catalog-tab')} onClick={() => setView('catalog')}><LibraryBig size={14} /> Library</button>
             <button role="tab" aria-selected={view === 'inspector'} title="Inspector" className={viewTabClass(view, 'inspector', 'compact-inspector-tab')} onClick={() => setView('inspector')}><SlidersHorizontal size={14} /> Inspect</button>
           </div>
-          <button className="palette-hint" onClick={() => openPalette()} title="Command palette (⌘K)"><Command size={12} /><span>K</span></button>
+          <button className="palette-hint" onClick={() => openPalette()} title={`Search actions, nodes, and templates (${shortcutLabel('mod+k')})`}><Search size={13} /><span>Search</span><kbd>{shortcutLabel('mod+k')}</kbd></button>
         </div>
         ))()}
         {(() => (
         view === 'app' ? (
           <AppView
             graph={graph}
+            catalog={catalog}
             inputs={inputs}
             sidecar={sidecar}
-            latestRun={canvas.matchingRun}
+            run={canvas.run}
+            current={canvas.matches}
+            starting={busy === 'Submitting'}
             running={appRunning || busy === 'Submitting'}
+            setup={setup}
+            onSetup={() => commitDocument((current) => applyAppSetup(current, setup))}
+            onCancelRun={() => void canvas.cancel()}
+            onRunDetails={showCanvasRun}
             variations={variations}
             variationField={variationField}
             variationBusy={variationBusy}
@@ -1760,9 +1980,9 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
           <div className="canvas-view">
             <CanvasRunBar run={canvas.run} previous={!canvas.matches} error={canvas.streamError}
               onCancel={canvas.cancel} onReconnect={canvas.reconnect}
-              onDetails={() => { if (canvas.run) setSelectedRun(canvas.run); setView('runs'); }} />
+              onDetails={showCanvasRun} />
             <div className="canvas-context">
-              <span><Workflow size={13} /> {graph.nodes.length} {graph.nodes.length === 1 ? 'node' : 'nodes'} <i /> {edgeCount} {edgeCount === 1 ? 'connection' : 'connections'}</span>
+              {!graph.nodes.length ? <span /> : <ReadinessChip issues={issues} onSelect={showIssue} />}
               <div className="canvas-context-actions">
                 <CanvasFocusToggle mode={mode} focusCanvas={focusCanvas} onToggle={() => setFocusCanvas((current) => !current)} />
                 <button className="canvas-add" onClick={() => openPalette('nodes')}><Plus size={14} /> Add node</button>
@@ -1779,15 +1999,13 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
                 <button className="icon-button small" disabled={!selectedNodeIds.length} onClick={groupSelection} title="Group selection" aria-label="Group selection"><Frame size={14} /></button>
                 <button className="icon-button small" onClick={addNote} title="Add note" aria-label="Add note"><StickyNote size={14} /></button>
                 <button className="icon-button small" disabled={!selectedNodeIds.length} onClick={saveSelection} title="Save selection" aria-label="Save selection"><BookmarkPlus size={14} /></button>
-                <button className="command-button small" disabled={!selectedNodeIds.length} onClick={() => {
-                  setPresetName(selectedNodeIds.length === 1 ? selectedNodeIds[0] : 'Saved group');
-                  presetDialog.current?.showModal();
-                }} title="Save selected nodes as a reusable preset">Save preset</button>
+                <button className="command-button small" disabled={!selectedNodeIds.length} onClick={askPresetName} title="Save selected nodes as a reusable preset">Save preset</button>
                 <span className="toolbar-divider" />
                 <button className="icon-button small" disabled={!graph.nodes.length} onClick={autoLayout} title="Auto layout" aria-label="Auto layout"><Workflow size={14} /></button>
               </div>
             ) : null}
             <GraphCanvas
+              key={documentRevision}
               graph={graph}
               inputs={inputs}
               sidecar={sidecar}
@@ -1818,6 +2036,11 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
               onSelectEditorItem={selectEditorItem}
               onDeleteElements={deleteCanvasElements}
               onMoveElements={moveCanvasElements}
+              onNudgeElements={nudgeCanvasElements}
+              onWireDrop={finishWire}
+              onContextMenu={openCanvasMenu}
+              reveal={reveal}
+              onRevealed={clearReveal}
               onViewportChange={setViewport}
               onDropNode={(entry, position) => addNode(entry, position)}
               onDropPreset={(id, position) => { const preset = presets.find((item) => item.id === id); if (preset) addPreset(preset, position); }}
@@ -1829,18 +2052,19 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
               }}
               onQuickAdd={(position) => openPalette('nodes', position)}
             />
+            {canvasContextMenu}
             {!graph.nodes.length ? (
-              <div className="canvas-hero">
-                <div className="canvas-start">
-                  <span className="hero-badge"><Sparkles size={19} /></span>
-                  <h2>{mode === 'easy' ? 'Create a workflow' : 'Build your workflow'}</h2>
-                  <p>To build a workflow, add nodes and connect their inputs and outputs.{isNativeDesktop() ? ' In the desktop app, you can also drop files onto the canvas.' : ''}</p>
-                  <div className="hero-actions">
-                    <button className="command-button primary" onClick={() => openPalette('nodes')}><Plus size={14} /> Add node</button>
-                    <button className="command-button" onClick={() => openPalette()}><Command size={13} /> Commands</button>
-                  </div>
-                </div>
-              </div>
+              <StartScreen
+                {...{ catalog, health, projects, templates }}
+                busy={Boolean(busy)}
+                canDropFiles={isNativeDesktop()}
+                onStart={startWorkflow}
+                onAddNode={() => openPalette('nodes')}
+                onOpen={() => void openProjects()}
+                onOpenProject={openProject}
+                onLoadTemplate={(id) => void loadTemplate(id)}
+                onReconnect={() => void loadEnvironment()}
+              />
             ) : null}
           </div>
         ))()
@@ -1924,7 +2148,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
 
       <CommandPalette
         open={paletteOpen}
-        placeholder={paletteScope === 'nodes' ? 'Search nodes' : 'Search actions, nodes, and templates'}
+        placeholder={looseWire ? 'Connect to…' : paletteScope === 'nodes' ? 'Search nodes' : 'Search actions, nodes, and templates'}
         groups={paletteGroups}
         onClose={closePalette}
       />
@@ -1955,32 +2179,6 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
           <div className="dialog-actions"><button className="command-button" type="button" onClick={() => presetDialog.current?.close()}>Cancel</button><button className="command-button primary" type="submit">Save preset</button></div>
         </form>
       </dialog>
-      <dialog ref={saveDialog}>
-        <form method="dialog" className="dialog-body" onSubmit={(event) => {
-          event.preventDefault();
-          saveDialog.current?.close();
-          void saveProject(savePath);
-        }}>
-          <div className="dialog-heading"><strong>Save workflow</strong><button className="icon-button small" type="button" onClick={() => saveDialog.current?.close()} title="Close save dialog" aria-label="Close save dialog"><X size={15} /></button></div>
-          <label className="field"><span>Project path</span><input value={savePath} onChange={(event) => setSavePath(event.target.value)} /></label>
-          <div className="dialog-actions"><button className="command-button" type="button" onClick={() => saveDialog.current?.close()}>Cancel</button><button className="command-button primary" type="submit">Save</button></div>
-        </form>
-      </dialog>
-
-      <dialog ref={openDialog} className="wide-dialog">
-        <div className="dialog-body wide">
-          <div className="dialog-heading"><strong>Open workflow</strong><button className="icon-button small" onClick={() => openDialog.current?.close()} title="Close open dialog" aria-label="Close open dialog"><X size={15} /></button></div>
-          <div className="project-list">
-            {projects.map((project) => (
-              <button key={project.path} onClick={() => void loadProject(project.path)}>
-                <Workflow size={15} /><span><strong>{project.name}</strong><small>{project.path}</small></span><time>{new Date(project.modified_at).toLocaleDateString()}</time>
-              </button>
-            ))}
-            {!projects.length ? <div className="empty-state">No saved projects</div> : null}
-          </div>
-        </div>
-      </dialog>
-
       <input
         className="visually-hidden"
         ref={projectFile}
@@ -1989,7 +2187,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
         accept="application/json,.meregraph.json,.json"
         onChange={(event) => {
           const file = event.target.files?.[0];
-          if (file) void importProject(file);
+          if (file) guard(() => void importProject(file));
           event.target.value = '';
         }}
       />
@@ -2031,7 +2229,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
           <div className="dialog-heading"><strong>Import ComfyUI workflow</strong><button className="icon-button small" onClick={() => comfyDialog.current?.close()} title="Close import dialog" aria-label="Close import dialog"><X size={15} /></button></div>
           <label className="field"><span>Managed model ID</span><input value={comfyModel} onChange={(event) => setComfyModel(event.target.value)} /></label>
           <pre className="import-report">{JSON.stringify(comfyReport, null, 2)}</pre>
-          <div className="dialog-actions"><button className="command-button" onClick={() => comfyDialog.current?.close()}>Cancel</button><button className="command-button primary" onClick={() => void importComfy()}>Import</button></div>
+          <div className="dialog-actions"><button className="command-button" onClick={() => comfyDialog.current?.close()}>Cancel</button><button className="command-button primary" onClick={() => guard(() => void importComfy())}>Import</button></div>
         </div>
       </dialog>
       {installModel ? (
@@ -2047,6 +2245,26 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
         />
       ) : null}
       </>))()}
+
+      <FileDialogs
+        name={graph.name}
+        currentPath={projectPath}
+        projects={projects}
+        saveRequest={saveRequest}
+        openListShown={openListShown}
+        unsavedPending={unsaved.pending}
+        onSave={({ name, path }, then) => {
+          setSaveRequest(null);
+          void writeProject(path, name).then((saved) => { if (saved) then?.(); });
+        }}
+        onCloseSave={() => setSaveRequest(null)}
+        onOpen={openProject}
+        onImport={() => { setOpenListShown(false); projectFile.current?.click(); }}
+        onCloseOpen={() => setOpenListShown(false)}
+        onSaveUnsaved={() => void saveBeforeReplacing()}
+        onDiscardUnsaved={unsaved.proceed}
+        onKeepUnsaved={unsaved.cancel}
+      />
     </div>
   );
 }

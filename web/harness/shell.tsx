@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ReactFlowProvider } from '@xyflow/react';
 
@@ -53,7 +54,8 @@ const desktopTools: Pick<NativeRuntime, 'plugins' | 'setupPlugin' | 'verifyLocal
   ] }, stdout: '', stderr: '' }),
   setupPlugin: async () => ({ exit_code: 0, result: null, stdout: 'Install signed image compose bundle after publisher and hash verification.', stderr: '' }),
   verifyLocal: async () => ({ verified: true, run_directory: '/Users/creator/Graph Studio/runs/local-verification-abc' }),
-  discoverTools: async () => desktopStatus,
+  // A first-time setup is still incomplete after the tools are found.
+  discoverTools: async () => ({ ...desktopStatus, onboarding_complete: setupStatus.onboarding_complete }),
   openRuntimeDownloads: async () => ({ opened: true }),
 };
 const setupStatus: DesktopStatus = params.get('setup') === 'missing'
@@ -61,10 +63,14 @@ const setupStatus: DesktopStatus = params.get('setup') === 'missing'
       workflow_tools: { path: null, available: false, version: null, error: null } }
   : desktopStatus;
 
+function SetupHarness() {
+  const [status, setStatus] = useState(setupStatus);
+  return <DesktopSetup status={status} settings={status.onboarding_complete} saving={false} error={null} onSave={() => {}}
+    tools={<DesktopTools runtime={desktopTools} status={status} onStatus={setStatus} />} />;
+}
+
 createRoot(document.getElementById('root')!).render(
   <ReactFlowProvider>
-    {params.has('setup') ? <DesktopSetup status={setupStatus} settings={setupStatus.onboarding_complete} saving={false} error={null} onSave={() => {}}
-      tools={<DesktopTools runtime={desktopTools} status={setupStatus} onStatus={() => {}} />} />
-      : params.has('landing') ? <CloudLanding /> : <Workspace runtime={runtime} />}
+    {params.has('setup') ? <SetupHarness /> : params.has('landing') ? <CloudLanding /> : <Workspace runtime={runtime} />}
   </ReactFlowProvider>,
 );

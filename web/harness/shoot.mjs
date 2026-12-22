@@ -13,6 +13,7 @@ import { createServer as createNetServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
+import { verifyEditing } from './editing-checks.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const outDir = process.env.HARNESS_OUT ?? resolve(here, 'shots');
@@ -68,6 +69,7 @@ const address = server.httpServer?.address();
 const port = typeof address === 'object' && address ? address.port : (server.config.server.port ?? 1433);
 const base = `http://127.0.0.1:${port}`;
 
+/** @type {import('playwright').Browser} */
 let browser;
 try {
   browser = await chromium.launch({ channel: 'chrome', chromiumSandbox: true });
@@ -77,13 +79,21 @@ try {
   process.exit(1);
 }
 
-const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
 /** @type {string[]} */
 const browserErrors = [];
-page.on('console', (message) => {
-  if (message.type() === 'error') browserErrors.push(message.text());
-});
-page.on('pageerror', (error) => browserErrors.push(error.message));
+
+/** Each page has its own storage, so groups of checks can run side by side. */
+async function newPage() {
+  const opened = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
+  opened.setDefaultTimeout(15_000);
+  opened.on('console', (message) => {
+    if (message.type() === 'error') browserErrors.push(message.text());
+  });
+  opened.on('pageerror', (error) => browserErrors.push(error.message));
+  return opened;
+}
+
+const page = await newPage();
 
 async function openAdvancedOptions() {
   const toggle = page.getByRole('button', { name: /Advanced options/ });
@@ -413,6 +423,12 @@ async function verifyChoiceControls() {
   await dialog.getByRole('combobox', { name: 'quality', exact: true }).selectOption({ label: 'final' });
   await dialog.getByRole('combobox', { name: 'patch_size', exact: true }).selectOption({ label: '8' });
   await dialog.getByRole('button', { name: 'Create workflow', exact: true }).click();
+  // The open workflow has unsaved changes, so replacing it asks first.
+  const guard = page.getByRole('dialog', { name: 'Save your changes?' });
+  await guard.waitFor();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: resolve(outDir, 'template-unsaved-changes.png') });
+  await guard.getByRole('button', { name: 'Don’t save' }).click();
   await page.waitForFunction(() => {
     const saved = localStorage.getItem('mere.graph-studio.recovery.v1') ?? '';
     return saved.includes('"quality":"final"') && saved.includes('"patch_size":8');
@@ -456,74 +472,105 @@ async function verifyVideoImageConnection() {
   console.log('✓ optional video image and end image ports appear, image output connects, and mobile layout fits');
 }
 
-await verifyLiveCanvas();
-await verifyLiveRecovery();
-await verifyCreativeLoop();
-await verifyAppSharing();
-await verifyTemplateDialog();
-await verifyChoiceControls();
-await verifyVideoImageConnection();
-await verifyNodePromptEditing();
-await verifyInspectorCanvasInteraction();
-await verifyLibraryAndOutline();
-await verifyMobileGraphFraming();
+async function verifyWorkspace() {
+  await verifyLiveCanvas();
+  await verifyLiveRecovery();
+  await verifyCreativeLoop();
+  await verifyAppSharing();
+  await verifyTemplateDialog();
+  await verifyChoiceControls();
+  await verifyVideoImageConnection();
+  await verifyNodePromptEditing();
+  await verifyInspectorCanvasInteraction();
+  await verifyLibraryAndOutline();
+  await verifyMobileGraphFraming();
+}
 
-for (const { name, query, width } of [
-  { name: 'desktop-setup', query: 'setup=1', width: 1600 },
-  { name: 'desktop-setup-mobile', query: 'setup=1', width: 390 },
-  { name: 'desktop-setup-missing', query: 'setup=missing', width: 1600 },
-  { name: 'desktop-setup-missing-mobile', query: 'setup=missing', width: 390 },
-]) {
-  await page.setViewportSize({ width, height: 900 });
-  await page.goto(`${base}/?${query}`, { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'Find tools' }).waitFor();
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
-  if (overflow) throw Error(`${name} overflows horizontally`);
-  if (query === 'setup=1') {
-    await page.getByText('Optional plugins').click();
-    await page.getByRole('button', { name: 'Review installation' }).last().click();
-    await page.getByText('Install signed image compose bundle').waitFor();
+/** @param {import('playwright').Page} page */
+async function captureSetup(page) {
+  for (const { name, query, width } of [
+    { name: 'desktop-setup', query: 'setup=1', width: 1600 },
+    { name: 'desktop-setup-mobile', query: 'setup=1', width: 390 },
+    { name: 'desktop-setup-missing', query: 'setup=missing', width: 1600 },
+    { name: 'desktop-setup-missing-mobile', query: 'setup=missing', width: 390 },
+  ]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${base}/?${query}`, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Find tools' }).waitFor();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
+    if (overflow) throw Error(`${name} overflows horizontally`);
+    if (query === 'setup=missing') {
+      const enter = page.getByRole('button', { name: 'Open Graph Studio' });
+      if (await enter.isEnabled()) throw Error('Setup can finish without mere.run');
+      await page.screenshot({ path: resolve(outDir, `${name}.png`), fullPage: true });
+      // Coming back from the installer is enough; nobody has to press Find tools.
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await page.getByText('mere.run is ready').waitFor();
+      if (await enter.isDisabled()) throw Error('Setup stays blocked after mere.run is found');
+      console.log(`✓ ${name}.png`);
+      continue;
+    }
+    if (query === 'setup=1') {
+      await page.getByText('Optional plugins').click();
+      await page.getByRole('button', { name: 'Review installation' }).last().click();
+      await page.getByText('Install signed image compose bundle').waitFor();
+    }
+    await page.screenshot({ path: resolve(outDir, `${name}.png`), fullPage: true });
+    console.log(`✓ ${name}.png`);
   }
-  await page.screenshot({ path: resolve(outDir, `${name}.png`), fullPage: true });
-  console.log(`✓ ${name}.png`);
 }
 
-for (const { name, query, viewport, view } of shots) {
-  await page.setViewportSize(viewport);
-  await page.goto(`${base}/${query ? `?${query}` : ''}`, { waitUntil: 'networkidle' });
-  await page.waitForSelector('.app-shell', { timeout: 15000 });
-  if (view) await page.getByRole('tab', { name: view, exact: true }).click();
-  await page.waitForTimeout(700); // let entrance motion settle
-  const layout = await page.evaluate(() => {
-    const workspace = document.querySelector('.workspace');
-    if (!workspace) throw new Error('Workspace is missing');
-    return {
-      viewportWidth: window.innerWidth,
-      documentWidth: document.documentElement.scrollWidth,
-      workspaceOverflow: workspace.scrollWidth > workspace.clientWidth + 1,
-    };
-  });
-  if (layout.documentWidth > layout.viewportWidth + 1) {
-    throw new Error(`${name} overflows horizontally: ${layout.documentWidth}px document in ${layout.viewportWidth}px viewport`);
+/** @param {import('playwright').Page} page */
+async function captureShells(page) {
+  for (const { name, query, viewport, view } of shots) {
+    await page.setViewportSize(viewport);
+    await page.goto(`${base}/${query ? `?${query}` : ''}`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('.app-shell', { timeout: 15000 });
+    if (view) await page.getByRole('tab', { name: view, exact: true }).click();
+    await page.waitForTimeout(700); // let entrance motion settle
+    const layout = await page.evaluate(() => {
+      const workspace = document.querySelector('.workspace');
+      if (!workspace) throw new Error('Workspace is missing');
+      return {
+        viewportWidth: window.innerWidth,
+        documentWidth: document.documentElement.scrollWidth,
+        workspaceOverflow: workspace.scrollWidth > workspace.clientWidth + 1,
+      };
+    });
+    if (layout.documentWidth > layout.viewportWidth + 1) {
+      throw new Error(`${name} overflows horizontally: ${layout.documentWidth}px document in ${layout.viewportWidth}px viewport`);
+    }
+    if (layout.workspaceOverflow) throw new Error(`${name} workspace content overflows horizontally`);
+    await page.screenshot({ path: resolve(outDir, `${name}.png`) });
+    console.log(`✓ ${name}.png`);
   }
-  if (layout.workspaceOverflow) throw new Error(`${name} workspace content overflows horizontally`);
-  await page.screenshot({ path: resolve(outDir, `${name}.png`) });
-  console.log(`✓ ${name}.png`);
 }
 
-for (const width of [1600, 390]) {
-  await page.setViewportSize({ width, height: 1000 });
-  await page.goto(`${base}/?landing=1`, { waitUntil: 'networkidle' });
-  await page.locator('.cloud-site').waitFor();
-  await page.waitForTimeout(700);
-  const overflow = await page.locator('.cloud-site').evaluate((site) => site.scrollWidth > site.clientWidth + 1);
-  if (overflow) throw new Error(`Landing page overflows at ${width}px`);
-  await page.screenshot({ path: resolve(outDir, `landing-${width}.png`), fullPage: true });
-  console.log(`✓ landing-${width}.png`);
+/** @param {import('playwright').Page} page */
+async function captureLanding(page) {
+  for (const width of [1600, 390]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto(`${base}/?landing=1`, { waitUntil: 'networkidle' });
+    await page.locator('.cloud-site').waitFor();
+    await page.waitForTimeout(700);
+    const overflow = await page.locator('.cloud-site').evaluate((site) => site.scrollWidth > site.clientWidth + 1);
+    if (overflow) throw new Error(`Landing page overflows at ${width}px`);
+    await page.screenshot({ path: resolve(outDir, `landing-${width}.png`), fullPage: true });
+    console.log(`✓ landing-${width}.png`);
+  }
 }
+
+async function captureStates() {
+  const page = await newPage();
+  await captureSetup(page);
+  await captureShells(page);
+  await captureLanding(page);
+}
+
+await Promise.all([verifyWorkspace(), verifyEditing(await newPage(), base, outDir), captureStates()]);
 
 if (browserErrors.length) throw new Error(`Browser errors:\n${browserErrors.join('\n')}`);
 
 await browser.close();
 await server.close();
-console.log(`\nWrote ${shots.length + 15} shot(s) to ${outDir}`);
+console.log(`\nScreenshots are in ${outDir}`);

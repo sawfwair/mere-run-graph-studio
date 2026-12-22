@@ -1,13 +1,20 @@
-import { friendlyLabel } from './ui';
+import { exposeArgument, exposeResult } from './connections';
+import { catalogEntryFor, isGraphReference, isSecretReference, terminalNodes } from './graph';
+import { modelFieldFor } from './models';
+import { friendlyLabel, isEssentialField } from './ui';
 import { nodePreviews, type NodeRunPreviewItem } from './run-preview';
 import type {
+  CatalogEntry,
+  CatalogField,
   EditorAppConfig,
   EditorSidecar,
   GraphInputDefinition,
   JsonObject,
   JsonValue,
+  StudioDocument,
   StudioRun,
   WorkflowGraph,
+  WorkflowNode,
 } from './types';
 
 // Run-as-App turns a graph into a run-only surface: exposed graph inputs become
@@ -77,16 +84,101 @@ export interface OutputResult extends ResolvedOutput {
   item: NodeRunPreviewItem | null;
 }
 
+/** Without declared outputs, whatever the final nodes produced is the result. */
+function terminalResults(graph: WorkflowGraph, previews: ReturnType<typeof nodePreviews>): OutputResult[] {
+  return terminalNodes(graph).flatMap((node) => (previews[node.id]?.items ?? []).map((item, index) => ({
+    name: friendlyLabel(node.id),
+    nodeId: node.id,
+    outputName: item.outputName ?? String(index),
+    item,
+  })));
+}
+
 /** Pair each graph output with the matching produced item from a finished run. */
 export function outputResults(graph: WorkflowGraph, run: StudioRun | null): OutputResult[] {
   const previews = run ? nodePreviews(run) : {};
-  return resolveOutputs(graph).map((output) => {
+  const declared = resolveOutputs(graph);
+  if (!declared.length) return terminalResults(graph, previews);
+  return declared.map((output) => {
     const preview = previews[output.nodeId];
     const item = preview?.items.find((candidate) => candidate.outputName === output.outputName)
       ?? preview?.items[0]
       ?? null;
     return { ...output, item };
   });
+}
+
+// ---- Form setup: turn a canvas workflow into an app in one step ----
+
+export interface AppSetup {
+  fields: { nodeId: string; field: CatalogField; label: string }[];
+  results: { nodeId: string; outputName: string }[];
+}
+
+function worthAsking(field: CatalogField, value: JsonValue | undefined, entry: CatalogEntry): boolean {
+  // Models depend on what is installed, so they are picked from the list on the node.
+  if (field.name === modelFieldFor(entry)) return false;
+  if (field.secret || isGraphReference(value) || isSecretReference(value)) return false;
+  return isEssentialField(field) || (field.name === 'seed' && field.type === 'integer');
+}
+
+/** What to call each step: its title as on the canvas, plus its own name when two share a title. */
+export function stepNames(graph: WorkflowGraph, catalog: CatalogEntry[]): Map<string, string> {
+  const titles = graph.nodes.map((node) => {
+    const entry = catalogEntryFor(node, catalog);
+    return entry && entry.presentation?.style !== 'material' ? entry.title : friendlyLabel(node.id);
+  });
+  return new Map(graph.nodes.map(({ id }, index) => {
+    const shared = titles.filter((title) => title === titles[index]).length > 1;
+    return [id, shared && titles[index] !== friendlyLabel(id) ? `${titles[index]} (${friendlyLabel(id)})` : titles[index]];
+  }));
+}
+
+function setupLabel(node: WorkflowNode, field: CatalogField, entry: CatalogEntry): string {
+  // A value node is known by its own name, not by the generic `value` it holds.
+  return entry.presentation?.style === 'material' ? friendlyLabel(node.id) : `${friendlyLabel(field.name)} · ${entry.title}`;
+}
+
+/** The settings a person would want to fill in, and the results they would want back. */
+export function appSetup(graph: WorkflowGraph, catalog: CatalogEntry[]): AppSetup {
+  const entries = graph.nodes.flatMap((node) => {
+    const entry = catalogEntryFor(node, catalog);
+    return entry ? [{ node, entry }] : [];
+  });
+  return {
+    fields: entries.flatMap(({ node, entry }) => entry.inputs
+      .filter((field) => worthAsking(field, node.arguments[field.name], entry))
+      .map((field) => ({ nodeId: node.id, field, label: setupLabel(node, field, entry) }))),
+    results: Object.keys(graph.outputs).length ? [] : terminalNodes(graph).flatMap((node) => (
+      catalogEntryFor(node, catalog)?.outputs.map((output) => ({ nodeId: node.id, outputName: output.name })) ?? []
+    )),
+  };
+}
+
+const CARD_COLUMN = 304;
+const CARD_ROW = 150;
+
+function withFieldLabel(document: StudioDocument, name: string, label: string): StudioDocument {
+  const { app = {} } = document.sidecar;
+  const fields = { ...app.fields, [name]: { ...app.fields?.[name], label } };
+  return { ...document, sidecar: { ...document.sidecar, app: { ...app, fields } } };
+}
+
+/** Applies a setup as one edit. New input cards line up to the left of the workflow. */
+export function applyAppSetup(document: StudioDocument, setup: AppSetup): StudioDocument {
+  const placed = Object.values(document.sidecar.nodes);
+  const left = Math.min(80, ...placed.map((position) => position.x)) - CARD_COLUMN;
+  const top = placed.length ? Math.min(...placed.map((position) => position.y)) : 80;
+  const taken = Object.keys(document.sidecar.inputs ?? {}).length;
+  const withFields = setup.fields.reduce((current, { nodeId, field, label }, index) => {
+    const next = exposeArgument(current, nodeId, field, { x: left, y: top + (taken + index) * CARD_ROW });
+    // Two prompts need more than "Prompt" and "Prompt 2" to be told apart.
+    const shared = setup.fields.filter((item) => item.field.name === field.name).length > 1;
+    return shared ? withFieldLabel(next.document, next.name, label) : next.document;
+  }, document);
+  return setup.results.reduce((current, { nodeId, outputName }) => (
+    exposeResult(current, nodeId, outputName).document
+  ), withFields);
 }
 
 // ---- Variations: fan one setup into N runs by sweeping a single input ----
@@ -97,7 +189,7 @@ export interface VariationCandidate {
   kind: 'seed' | 'number' | 'choice';
 }
 
-function looksLikeSeed(name: string, definition: GraphInputDefinition): boolean {
+export function isSeedInput(name: string, definition: GraphInputDefinition): boolean {
   return definition.type === 'integer' && /(^|[_-])seed($|[_-])/i.test(name);
 }
 
@@ -106,7 +198,7 @@ export function variationCandidates(graph: WorkflowGraph): VariationCandidate[] 
   const candidates: VariationCandidate[] = [];
   for (const [name, definition] of Object.entries(graph.inputs)) {
     const label = friendlyLabel(name);
-    if (looksLikeSeed(name, definition)) candidates.push({ name, label, kind: 'seed' });
+    if (isSeedInput(name, definition)) candidates.push({ name, label, kind: 'seed' });
     else if (definition.type === 'enum' && (definition.values?.length ?? 0) > 1) candidates.push({ name, label, kind: 'choice' });
     else if (definition.type === 'integer' || definition.type === 'number') candidates.push({ name, label, kind: 'number' });
   }
@@ -117,6 +209,11 @@ export function variationCandidates(graph: WorkflowGraph): VariationCandidate[] 
 export function defaultVariationField(graph: WorkflowGraph): VariationCandidate | null {
   const candidates = variationCandidates(graph);
   return candidates.find((candidate) => candidate.kind === 'seed') ?? candidates[0] ?? null;
+}
+
+/** A fresh seed inside the range the input allows. */
+export function shuffledSeed({ minimum = 0, maximum = 999_999_999 }: Pick<GraphInputDefinition, 'minimum' | 'maximum'>, random: () => number = Math.random): number {
+  return Math.floor(minimum + random() * (maximum - minimum + 1));
 }
 
 /** Distinct pseudo-random seed values. `random` is injectable for tests. */

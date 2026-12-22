@@ -13,9 +13,19 @@ versioned, but UI and integration details may still change between releases.
 
 ## What works
 
+- a start screen that turns a sentence into a running workflow, offering only
+  what the connected executor can make, with recent workflows and templates;
+- familiar file handling: **Save**, **Save as**, **Open**, a warning before a
+  save replaces another workflow, and a prompt before unsaved work is discarded;
+- fast canvas editing: drop a connection on empty canvas to add a node that fits,
+  right-click for actions, and copy, paste, duplicate, or cut nodes within and
+  between workflows;
+- a readiness check on the canvas that names what is missing and takes you to it;
 - typed XYFlow canvas with catalog-driven ports and compatibility-checked connections;
 - persistent Easy and Pro presentation modes that preserve the same graph and
   execution target while scaling from essential controls to full authoring;
+- one-click forms: the App view suggests which settings to ask for on each run,
+  shows each step as it runs, and explains failures in place;
 - Run-as-App: a run-only surface generated from a graph's inputs and outputs —
   exposed fields become a form, outputs become a results gallery, and the whole
   app is shared as one portable `.meregraph.json`;

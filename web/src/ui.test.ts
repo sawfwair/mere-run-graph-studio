@@ -10,9 +10,11 @@ import {
   friendlyLabel,
   isEssentialField,
   isSliderField,
+  runWorkflowName,
   portTypeKey,
   splitFieldsForMode,
   summarizeValue,
+  targetLabel,
   viewAvailableInMode,
 } from './ui';
 import type { CatalogEntry, WorkflowNode } from './types';
@@ -119,5 +121,24 @@ describe('presentation helpers', () => {
     expect(formatRelativeTime('2026-07-18T11:59:15Z', now)).toBe('45s ago');
     expect(formatRelativeTime('2026-07-18T09:00:00Z', now)).toBe('3h ago');
     expect(formatDuration('2026-07-18T11:00:00Z', '2026-07-18T11:01:15Z')).toBe('1m 15s');
+  });
+});
+
+describe('execution targets', () => {
+  it('are named for people, whatever their reference looks like', () => {
+    expect(['local', 'relay:fleet', 'relay:studio-mac', 'ssh:render-box', 'custom'].map(targetLabel))
+      .toEqual(['This computer', 'Any connected machine', 'studio-mac', 'render-box (SSH)', 'custom']);
+  });
+});
+
+describe('runWorkflowName', () => {
+  it('reads the workflow from the folder a run was written to', () => {
+    expect(runWorkflowName({ id: 'a1b2', run_directory: '/work/runs/lamp-campaign-a1b2' })).toBe('Lamp campaign');
+    expect(runWorkflowName({ id: 'a1b2', run_directory: 'C:\\work\\runs\\lamp-campaign-a1b2' })).toBe('Lamp campaign');
+  });
+
+  it('has no name for hosted runs or folders it does not recognize', () => {
+    expect(runWorkflowName({ id: 'a1b2', run_directory: '' })).toBeNull();
+    expect(runWorkflowName({ id: 'a1b2', run_directory: '/work/runs/other' })).toBeNull();
   });
 });

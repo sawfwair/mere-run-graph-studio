@@ -1,5 +1,4 @@
 import { useCallback, useMemo, useState, type ReactElement } from 'react';
-import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -8,8 +7,6 @@ import {
   Download,
   Eye,
   EyeOff,
-  FileText,
-  Image as ImageIcon,
   Layers,
   Lock,
   LockOpen,
@@ -17,8 +14,8 @@ import {
   Play,
   Settings2,
   Share2,
+  Shuffle,
   Sparkles,
-  X,
 } from 'lucide-react';
 
 import {
@@ -26,10 +23,11 @@ import {
   appTagline,
   appTitle,
   defaultVariationField,
-  outputResults,
+  isSeedInput,
+  shuffledSeed,
   variationCandidates,
   type AppField,
-  type OutputResult,
+  type AppSetup,
   type VariationCandidate,
 } from '../app-mode';
 import { friendlyType, portTypeKey, summarizeValue, textValue } from '../ui';
@@ -37,97 +35,31 @@ import { fieldChoices, numberPresets, stringChoices } from '../field-choices';
 import { FiniteSelect } from './FiniteSelect';
 import { FieldChoiceEditor } from './FieldChoiceEditor';
 import { NumberPresetEditor } from './NumberPresetEditor';
-import type { NodeRunPreviewItem } from '../run-preview';
-import type { EditorAppConfig, EditorSidecar, JsonObject, JsonValue, StudioRun, WorkflowGraph } from '../types';
+import { AppResults, type AppResultsProps } from './AppResults';
+import { mediaType } from '../media';
+import type { EditorAppConfig, EditorSidecar, JsonObject, JsonValue, WorkflowGraph } from '../types';
 import { mediaKey, useObjectUrl } from '../use-object-url';
 
-export interface AppVariation {
-  label: string;
-  run: StudioRun;
-}
-
-interface AppViewProps {
-  graph: WorkflowGraph;
+interface AppViewProps extends AppResultsProps {
   inputs: JsonObject;
   sidecar: EditorSidecar;
-  latestRun: StudioRun | null;
   running: boolean;
-  variations: AppVariation[];
-  variationField: string | null;
   variationBusy: boolean;
+  /** What a form for this workflow would ask for and return. */
+  setup: AppSetup;
+  onSetup: () => void;
   onInputsChange: (inputs: JsonObject) => void;
   onSidecarChange: (sidecar: EditorSidecar) => void;
   missingModels: string[];
   modelRoute: { model: string; executor: string } | null;
   onRun: () => void;
   onRunVariations: (candidate: VariationCandidate, count: number) => void;
-  onClearVariations: () => void;
   onShare: () => void;
   onEditGraph: () => void;
   onRunOnExecutor: (executor: string) => void;
   canInstallModels: boolean;
   onInstallModel: (model: string) => void;
-  artifactBlob: (runId: string, path: string, contentType?: string) => Promise<Blob>;
   inputAssetBlob: (path: string, contentType?: string) => Promise<Blob>;
-}
-
-const RUNNING_STATES = ['starting', 'running', 'submitting', 'queued', 'assigned'];
-const isRunning = (run: StudioRun | null | undefined): boolean => Boolean(run && RUNNING_STATES.includes(run.state));
-
-function mediaType(path: string): string | undefined {
-  const extension = path.split('.').pop()?.toLowerCase() ?? '';
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'heic'].includes(extension)) {
-    return extension === 'jpg' ? 'image/jpeg' : `image/${extension}`;
-  }
-  if (['mp4', 'mov', 'webm', 'm4v'].includes(extension)) {
-    if (extension === 'mov') return 'video/quicktime';
-    return extension === 'webm' ? 'video/webm' : 'video/mp4';
-  }
-  if (['mp3', 'wav', 'ogg', 'm4a', 'flac'].includes(extension)) {
-    return extension === 'mp3' ? 'audio/mpeg' : `audio/${extension}`;
-  }
-  return undefined;
-}
-
-/** Loads an artifact blob into an object URL and renders it as media or a scalar. */
-function ArtifactMedia({ runId, item, load, large, onOpen }: {
-  runId: string;
-  item: NodeRunPreviewItem;
-  load: (runId: string, path: string, contentType?: string) => Promise<Blob>;
-  large?: boolean;
-  onOpen?: () => void;
-}) {
-  const artifact = item.artifact;
-  const contentType = artifact?.content_type ?? (artifact ? mediaType(artifact.path) : undefined);
-  const { url } = useRunArtifactUrl(runId, artifact, contentType, load);
-
-  if (item.value !== undefined) {
-    const text = typeof item.value === 'string' ? item.value : JSON.stringify(item.value, null, large ? 2 : undefined);
-    return <div className={`app-scalar ${large ? 'large' : ''}`}><FileText size={large ? 18 : 13} /><span>{text}</span></div>;
-  }
-  if (!artifact) return <div className="app-media-empty"><ImageIcon size={16} /></div>;
-  if (!url) return <div className="app-media-loading" aria-label="Loading result"><span /></div>;
-  if (contentType?.startsWith('image/')) {
-    return <button className="app-media-open" onClick={onOpen} aria-label={`Open ${artifact.name}`}><img src={url} alt={artifact.name} /></button>;
-  }
-  if (contentType?.startsWith('video/')) {
-    return <video src={url} controls={large} muted={!large} playsInline loop={!large} autoPlay={!large} />;
-  }
-  if (contentType?.startsWith('audio/')) return <audio src={url} controls className="nodrag" />;
-  return <a className="app-media-file" href={url} download={artifact.name}><ImageIcon size={15} /> {artifact.name}</a>;
-}
-
-function useRunArtifactUrl(
-  runId: string,
-  artifact: NodeRunPreviewItem['artifact'],
-  contentType: string | undefined,
-  load: (runId: string, path: string, contentType?: string) => Promise<Blob>,
-) {
-  const path = artifact?.path;
-  return useObjectUrl(
-    path ? mediaKey(runId, path, contentType) : null,
-    () => (path ? load(runId, path, contentType) : Promise.reject(new Error('No artifact'))),
-  );
 }
 
 function AssetPreview({ path, load }: { path: string; load: (path: string, contentType?: string) => Promise<Blob> }) {
@@ -145,8 +77,6 @@ function AssetPreview({ path, load }: { path: string; load: (path: string, conte
 
 type PatchApp = (mutate: (config: EditorAppConfig) => EditorAppConfig) => void;
 type PatchField = (name: string, patch: Partial<NonNullable<EditorAppConfig['fields']>[string]>) => void;
-type Lightbox = { runId: string; item: NodeRunPreviewItem; caption: string };
-
 function AppHeader({ title, tagline, fieldCount, showSettings, onToggleSettings, onEditGraph, onShare }: {
   title: string;
   tagline: string;
@@ -162,7 +92,7 @@ function AppHeader({ title, tagline, fieldCount, showSettings, onToggleSettings,
         <span className="app-badge"><Sparkles size={16} /></span>
         <div>
           <h2>{title}</h2>
-          <p>{tagline || `${fieldCount} workflow ${fieldCount === 1 ? 'input' : 'inputs'}`}</p>
+          <p>{tagline || (fieldCount ? 'Fill in the form, then run it.' : 'Runs with the settings on the canvas.')}</p>
         </div>
       </div>
       <div className="app-head-actions">
@@ -261,23 +191,35 @@ function AppSettings({ visible, graph, sidecar, title, patchApp, patchField, mov
   );
 }
 
-function AppFields({ fields, inputs, onValue, inputAssetBlob, onEditGraph }: {
+function NoFields({ allHidden, setup, onSetup, onEditGraph }: Pick<AppViewProps, 'setup' | 'onSetup' | 'onEditGraph'> & { allHidden: boolean }) {
+  if (allHidden) return <div className="app-no-fields"><p>Every field is hidden. Show the ones you want in App settings.</p></div>;
+  if (!setup.fields.length) {
+    return <div className="app-no-fields"><p>There’s nothing to fill in. Run the workflow as it is, or set it up on the canvas.</p>
+      <button className="command-button" onClick={onEditGraph}><Pencil size={13} /> Open the canvas</button></div>;
+  }
+  return (
+    <section className="app-setup" aria-label="Create a form">
+      <h3>Turn this workflow into a form</h3>
+      <p>Change these here each time you run, without touching the canvas:</p>
+      <ul>{setup.fields.map(({ nodeId, field, label }) => <li key={`${nodeId}.${field.name}`}>{label}</li>)}</ul>
+      <div>
+        <button className="command-button primary" onClick={onSetup}><Sparkles size={13} /> Create form</button>
+        <button className="command-button subtle" onClick={onEditGraph}>Choose on the canvas</button>
+      </div>
+    </section>
+  );
+}
+
+function AppFields({ fields, inputs, onValue, inputAssetBlob, ...empty }: {
   fields: AppField[];
   inputs: JsonObject;
   onValue: (name: string, value: JsonValue | undefined) => void;
   inputAssetBlob: AppViewProps['inputAssetBlob'];
-  onEditGraph: () => void;
-}) {
+} & Parameters<typeof NoFields>[0]) {
   return (
     <div className="app-fields">
       {fields.map((field) => <AppFieldInput key={field.name} field={field} value={inputs[field.name] ?? field.definition.default} onChange={(value) => onValue(field.name, value)} inputAssetBlob={inputAssetBlob} />)}
-      {!fields.length ? (
-        <div className="app-no-fields">
-          <Layers size={20} />
-          <p>This workflow has no inputs.</p>
-          <button className="command-button" onClick={onEditGraph}><Pencil size={13} /> Edit workflow inputs</button>
-        </div>
-      ) : null}
+      {!fields.length ? <NoFields {...empty} /> : null}
     </div>
   );
 }
@@ -315,72 +257,21 @@ function AppRunDock({ busy, running, candidates, sweepName, sweepCount, sweepCan
   );
 }
 
-function AppResultsPane({ variations, graph, variationField, outputs, latestRun, running, fieldCount, artifactBlob, onClearVariations, onOpen }: {
-  variations: AppVariation[];
-  graph: WorkflowGraph;
-  variationField: string | null;
-  outputs: OutputResult[];
-  latestRun: StudioRun | null;
-  running: boolean;
-  fieldCount: number;
-  artifactBlob: AppViewProps['artifactBlob'];
-  onClearVariations: () => void;
-  onOpen: (lightbox: Lightbox) => void;
-}) {
-  if (variations.length) {
-    return <div className="app-result-pane"><VariationGrid variations={variations} graph={graph} field={variationField} busy={variations.some((variation) => isRunning(variation.run))} onClear={onClearVariations} artifactBlob={artifactBlob} onOpen={(runId, item, caption) => onOpen({ runId, item, caption })} /></div>;
-  }
-  if (outputs.some((output) => output.item)) {
-    return (
-      <div className="app-result-pane"><div className="app-results">
-        <div className="app-results-head"><strong>Results</strong>{latestRun ? <small>run {latestRun.id.slice(0, 8)}</small> : null}</div>
-        <div className="app-output-grid">
-          {outputs.map((output) => <OutputCard key={output.name} output={output} runId={latestRun?.id ?? ''} artifactBlob={artifactBlob} onOpen={(item) => { if (latestRun) onOpen({ runId: latestRun.id, item, caption: output.name }); }} />)}
-        </div>
-      </div></div>
-    );
-  }
-  return (
-    <div className="app-result-pane"><div className="app-results-empty">
-      <span className="app-empty-badge">{running ? <span className="app-spinner" /> : <Play size={22} />}</span>
-      <h2>{running ? 'Workflow running' : 'Run to see results'}</h2>
-      <p>{running ? 'Results appear here when the selected executor returns outputs.' : <>To generate results, review the {fieldCount ? 'inputs' : 'workflow'} and select <strong>Run</strong>.</>}</p>
-    </div></div>
-  );
-}
-
-function AppLightbox({ lightbox, artifactBlob, onClose }: { lightbox: Lightbox | null; artifactBlob: AppViewProps['artifactBlob']; onClose: () => void }) {
-  if (!lightbox) return null;
-  return createPortal(
-    <div className="app-lightbox" role="dialog" aria-modal="true" aria-label="Result preview" onMouseDown={onClose}>
-      <button className="app-lightbox-close" onClick={onClose} aria-label="Close preview"><X size={18} /></button>
-      <div className="app-lightbox-body" onMouseDown={(event) => event.stopPropagation()}>
-        <ArtifactMedia runId={lightbox.runId} item={lightbox.item} load={artifactBlob} large />
-        <footer><strong>{lightbox.caption}</strong></footer>
-      </div>
-    </div>,
-    window.document.body,
-  );
-}
-
 export function AppView(props: AppViewProps): ReactElement {
   const {
-    graph, inputs, sidecar, latestRun, running, variations, variationField, variationBusy,
+    graph, inputs, sidecar, running, variationBusy, setup, onSetup,
     missingModels, modelRoute,
-    onInputsChange, onSidecarChange, onRun, onRunVariations, onClearVariations, onShare, onEditGraph, onRunOnExecutor,
-    canInstallModels, onInstallModel,
-    artifactBlob, inputAssetBlob,
+    onInputsChange, onSidecarChange, onRun, onRunVariations, onShare, onEditGraph, onRunOnExecutor,
+    canInstallModels, onInstallModel, inputAssetBlob,
   } = props;
 
   const fields = useMemo(() => appFields(graph, sidecar), [graph, sidecar]);
   const title = appTitle(graph, sidecar);
   const tagline = appTagline(sidecar);
-  const outputs = useMemo(() => outputResults(graph, latestRun), [graph, latestRun]);
   const candidates = useMemo(() => variationCandidates(graph), [graph]);
   const [showSettings, setShowSettings] = useState(false);
   const [sweepChoice, setSweepName] = useState<string>('');
   const [sweepCount, setSweepCount] = useState(6);
-  const [lightbox, setLightbox] = useState<Lightbox | null>(null);
 
   // Keep the chosen sweep field while it still exists; otherwise fall back to
   // the graph's preferred field.
@@ -428,11 +319,10 @@ export function AppView(props: AppViewProps): ReactElement {
         <AppHeader title={title} tagline={tagline} fieldCount={fields.length} showSettings={showSettings} onToggleSettings={() => setShowSettings((value) => !value)} onEditGraph={onEditGraph} onShare={onShare} />
         <MissingModelsBanner {...{ missingModels, modelRoute, canInstallModels, onInstallModel, onRunOnExecutor, onEditGraph }} />
         <AppSettings visible={showSettings} {...{ graph, sidecar, title, patchApp, patchField, moveField }} />
-        <AppFields fields={fields} inputs={inputs} onValue={setValue} inputAssetBlob={inputAssetBlob} onEditGraph={onEditGraph} />
+        <AppFields fields={fields} inputs={inputs} onValue={setValue} allHidden={Object.keys(graph.inputs).length > 0} {...{ inputAssetBlob, setup, onSetup, onEditGraph }} />
         <AppRunDock {...{ busy, running, candidates, sweepName, sweepCount, sweepCandidate, onRun, onRunVariations }} onSweepName={setSweepName} onSweepCount={setSweepCount} />
       </div>
-      <AppResultsPane {...{ variations, graph, variationField, outputs, latestRun, running, artifactBlob, onClearVariations }} fieldCount={fields.length} onOpen={setLightbox} />
-      <AppLightbox lightbox={lightbox} artifactBlob={artifactBlob} onClose={() => setLightbox(null)} />
+      <AppResults {...props} hasForm={fields.length > 0} />
     </div>
   );
 }
@@ -539,8 +429,18 @@ function AppFiniteControl(props: AppFieldControlProps & { choices: (string | num
   return <FieldChoiceEditor field={{ ...field.definition, name: field.name }} label={field.label} {...{ choices, value, onChange }} />;
 }
 
+function SeedControl({ field, value, onChange }: Omit<AppFieldControlProps, 'inputAssetBlob'>) {
+  return (
+    <div className="app-seed-row">
+      <AppNumberControl {...{ field, value, onChange }} />
+      <button type="button" className="command-button" onClick={() => onChange(shuffledSeed(field.definition))} title="Pick a new random number for a different result"><Shuffle size={13} /> Shuffle</button>
+    </div>
+  );
+}
+
 function AppNumericControl(props: AppFieldControlProps) {
   const { field, value, onChange } = props;
+  if (isSeedInput(field.name, field.definition)) return <SeedControl {...{ field, value, onChange }} />;
   const numericField = { ...field.definition, name: field.name };
   const presets = numberPresets(numericField);
   if (presets && (field.definition.minimum === undefined || field.definition.maximum === undefined)) {
@@ -564,63 +464,5 @@ function AppFieldInput(props: AppFieldControlProps) {
       <AppFieldControl {...props} />
       {definition.description && !locked ? <small className="app-field-hint">{definition.description}</small> : null}
     </label>
-  );
-}
-
-function OutputCard({ output, runId, artifactBlob, onOpen }: {
-  output: OutputResult;
-  runId: string;
-  artifactBlob: (runId: string, path: string, contentType?: string) => Promise<Blob>;
-  onOpen: (item: NodeRunPreviewItem) => void;
-}) {
-  const item = output.item;
-  return (
-    <figure className="app-output">
-      <div className="app-output-media">
-        {item ? <ArtifactMedia runId={runId} item={item} load={artifactBlob} onOpen={() => onOpen(item)} /> : <div className="app-media-empty"><ImageIcon size={16} /></div>}
-      </div>
-      <figcaption>{output.name}</figcaption>
-    </figure>
-  );
-}
-
-function VariationGrid({ variations, graph, field, busy, onClear, artifactBlob, onOpen }: {
-  variations: AppVariation[];
-  graph: WorkflowGraph;
-  field: string | null;
-  busy: boolean;
-  onClear: () => void;
-  artifactBlob: (runId: string, path: string, contentType?: string) => Promise<Blob>;
-  onOpen: (runId: string, item: NodeRunPreviewItem, caption: string) => void;
-}) {
-  const done = variations.filter((variation) => variation.run.state === 'finished').length;
-  return (
-    <div className="app-results">
-      <div className="app-results-head">
-        <strong>Variations</strong>
-        <small>{field ? `by ${field} · ` : ''}{done}/{variations.length} done{busy ? ' · running' : ''}</small>
-        <button className="command-button subtle" onClick={onClear}>Clear</button>
-      </div>
-      <div className="app-variation-grid">
-        {variations.map((variation) => {
-          const [primary] = outputResults(graph, variation.run).filter((output) => output.item);
-          const state = variation.run.state;
-          return (
-            <figure className="app-variation" key={variation.run.id}>
-              <div className="app-output-media">
-                {primary?.item ? (
-                  <ArtifactMedia runId={variation.run.id} item={primary.item} load={artifactBlob} onOpen={() => primary.item && onOpen(variation.run.id, primary.item, variation.label)} />
-                ) : state === 'failed' || state === 'cancelled' ? (
-                  <div className="app-media-empty failed"><X size={16} /> {state}</div>
-                ) : (
-                  <div className="app-media-loading"><span /></div>
-                )}
-              </div>
-              <figcaption title={variation.label}>{variation.label}</figcaption>
-            </figure>
-          );
-        })}
-      </div>
-    </div>
   );
 }
