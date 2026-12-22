@@ -229,7 +229,8 @@ export async function verifyEditing(page, base, outDir) {
     for (const [name, query] of [['start-screen-mobile', 'empty=1&live=1&local=1'], ['file-menu-mobile', 'live=1'], ['help-mobile', 'live=1']]) {
       await open(query, mobile);
       if (name === 'file-menu-mobile') await button('File').click();
-      if (name === 'help-mobile') await page.keyboard.press('?');
+      if (name === 'help-mobile') await button('Shortcuts and tips').click();
+      if (name !== 'start-screen-mobile') await page.locator('.menu-list, .help-overlay').first().waitFor();
       if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw Error(`${name} overflows horizontally`);
       for (const panel of await page.locator('.menu-list, .help-overlay').all()) {
         const box = await panel.boundingBox();

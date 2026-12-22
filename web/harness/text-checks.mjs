@@ -22,8 +22,10 @@ const example = async (page) => {
   await page.getByRole('region', { name: 'Examples' }).getByRole('button').first().click();
   await page.getByRole('dialog').waitFor();
 };
-/** @type {(key: string, role: 'dialog' | 'menu') => (page: Page) => Promise<void>} */
-const pressing = (key, role) => async (page) => { await page.keyboard.press(key); await page.getByRole(role).waitFor(); };
+// Clicking waits for the page to be ready. A shortcut pressed on a slow machine
+// can come before the page is listening.
+/** @type {(button: RegExp) => (page: Page) => Promise<void>} */
+const dialog = (button) => async (page) => { await page.getByRole('button', { name: button }).click(); await page.getByRole('dialog').waitFor(); };
 /** @type {(page: Page) => Promise<void>} */
 const run = async (page) => {
   await page.getByRole('button', { name: 'Run', exact: true }).click();
@@ -41,7 +43,7 @@ const SCREENS = [
   ['example', 'empty=1&local=1', DESKTOP, example], ['phone example', 'empty=1&local=1', PHONE, example],
   ['selected node', 'mode=pro&example=1&focus=0', DESKTOP, selectNode], ['running', 'live=1&hold=1', DESKTOP, run],
   ['prepare', 'mode=pro', DESKTOP, tab('Prepare')], ['program', 'mode=pro', DESKTOP, tab('Program')], ['JSON', 'mode=pro', DESKTOP, tab('JSON')], ['runs', 'mode=pro', DESKTOP, tab('Runs')],
-  ['search', 'example=1', DESKTOP, pressing('ControlOrMeta+k', 'dialog')], ['help', 'example=1', DESKTOP, pressing('?', 'dialog')], ['first setup', 'setup=missing', DESKTOP],
+  ['search', 'example=1', DESKTOP, dialog(/^Search/)], ['help', 'example=1', DESKTOP, dialog(/^Shortcuts and tips$/)], ['first setup', 'setup=missing', DESKTOP],
 ];
 
 /** @param {number} smallest */
