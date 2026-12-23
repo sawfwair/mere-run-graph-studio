@@ -1777,9 +1777,9 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
           run: () => switchMode(mode === 'easy' ? 'pro' : 'easy'),
         },
         ...THEME_CHOICES.map(({ id, label }) => ({
-          id: `theme-${id}`, title: `Appearance: ${label}`, keywords: 'theme color dark light mode', icon: <SunMoon size={14} />, run: () => setThemeChoice(id),
+          id: `theme-${id}`, title: `Appearance: ${label}`, keywords: 'theme color mode', icon: <SunMoon size={14} />, run: () => setThemeChoice(id),
         })),
-        { id: 'help', title: 'Shortcuts and tips', hint: '?', icon: <Command size={14} />, run: () => setHelpOpen(true) },
+        { id: 'help', title: 'Shortcuts and tips', keywords: 'help keyboard', hint: '?', icon: <Command size={14} />, run: () => setHelpOpen(true) },
       ],
     };
     const exampleGroup: PaletteGroup = {

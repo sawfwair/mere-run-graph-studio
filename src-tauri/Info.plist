@@ -2,6 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>Graph Studio looks for models you keep on external drives, and opens workflows saved there.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>Graph Studio looks for models you keep on network drives, and opens workflows saved there.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Graph Studio opens and saves the workflows and media you keep in Documents.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Graph Studio opens and saves the workflows and media you keep on your desktop.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Graph Studio opens and saves the workflows and media you keep in Downloads.</string>
   <key>SUFeedURL</key>
   <string>https://mere.run/releases/graph-studio/appcast.xml</string>
   <key>SUPublicEDKey</key>

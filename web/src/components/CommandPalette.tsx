@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { CornerDownLeft, Search } from 'lucide-react';
+import { searchGroups } from '../palette-search';
 
 export interface PaletteItem {
   id: string;
@@ -23,12 +24,6 @@ interface CommandPaletteProps {
   onClose: () => void;
 }
 
-function matches(item: PaletteItem, tokens: string[]): boolean {
-  if (!tokens.length) return true;
-  const haystack = `${item.title} ${item.subtitle ?? ''} ${item.keywords ?? ''}`.toLowerCase();
-  return tokens.every((token) => haystack.includes(token));
-}
-
 export function CommandPalette({ open, ...props }: CommandPaletteProps): ReactElement | null {
   // Mounting the body on open starts every session with an empty query and the
   // first result highlighted, without an effect resetting state after render.
@@ -41,12 +36,7 @@ function PaletteDialog({ placeholder, groups, onClose }: Omit<CommandPaletteProp
   const listRef = useRef<HTMLDivElement>(null);
   const listId = useId();
 
-  const filtered = useMemo(() => {
-    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return groups
-      .map((group) => ({ ...group, items: group.items.filter((item) => matches(item, tokens)) }))
-      .filter((group) => group.items.length);
-  }, [groups, query]);
+  const filtered = useMemo(() => searchGroups(groups, query), [groups, query]);
 
   const flat = useMemo(() => filtered.flatMap((group) => group.items), [filtered]);
   const active = flat[Math.min(highlight, Math.max(flat.length - 1, 0))];

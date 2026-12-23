@@ -35,6 +35,7 @@ Notable changes to Mere Graph Studio, newest first.
 - Copy, cut, paste, and duplicate steps, within a workflow or between two.
 - A note on the canvas says what a workflow still needs before it can run, and
   takes you there.
+- Search lists the closest name first, so you can type and press Return.
 
 ### Run
 
@@ -53,6 +54,8 @@ Notable changes to Mere Graph Studio, newest first.
 ### Fixed
 
 - Finished video and audio play in the app.
+- When macOS asks to let Studio read an external drive or one of your folders,
+  the message says why.
 - Checking a connected machine from the desktop app works.
 - Steps moved with the arrow keys stay where you put them.
 - Renaming a workflow input no longer changes other inputs whose names start the

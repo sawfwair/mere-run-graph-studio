@@ -178,9 +178,15 @@ export async function verifyAppearance(browser, base) {
       await page.emulateMedia({ colorScheme: 'light' });
       await page.emulateMedia({ colorScheme: 'dark' });
       await page.locator('html[data-theme="light"]').waitFor();
+      if (viewport === PHONE) return; // phones have no Search button
+      // Return picks the first result, so the name someone types has to lead.
+      await page.getByRole('button', { name: /^Search/ }).click();
+      await page.getByRole('combobox', { name: 'Search commands' }).fill('dark');
+      await page.keyboard.press('Enter');
+      await page.locator('html[data-theme="dark"]').waitFor();
     } finally {
       await page.close();
     }
   }));
-  console.log('✓ the Appearance menu follows the system, then keeps the chosen side');
+  console.log('✓ the Appearance menu follows the system, then keeps the chosen side, and search can change it');
 }
