@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { ENGINE_CATALOG, ENGINE_GUIDE } from './engine-fixture.test-support';
 import { blankDocument, TEST_CATALOG, withNodes } from './fixtures.test-support';
-import { EMPTY_GUIDE, withSuggestedModels } from './model-guide';
-import { readinessIssues, runBlockers } from './readiness';
+import { EMPTY_GUIDE, pickDownload, withSuggestedModels } from './model-guide';
+import { foundModelFixes, readinessIssues, runBlockers, withFixes } from './readiness';
 import type { StudioDocument } from './types';
 
 const setArgument = (document: StudioDocument, nodeId: string, values: StudioDocument['inputs']): StudioDocument => ({
@@ -80,5 +81,16 @@ describe('readinessIssues', () => {
       { title: 'Choose a model for Generate image', nodeId: 'generate', fix: { field: 'model', value: 'image-small' } },
     ]);
     expect(readinessIssues(document, catalog, null)).toEqual([]);
+  });
+
+  it('swaps a suggested download for an installed model that turns up, but keeps a chosen one', () => {
+    const catalog = withSuggestedModels(ENGINE_CATALOG, ['image-flux3-klein'], ENGINE_GUIDE, {});
+    const suggested = pickDownload(ENGINE_CATALOG.find((entry) => entry.kind === 'image.generate')!, ENGINE_GUIDE)!.id;
+    const waiting = setArgument(withNodes('image.generate'), 'generate', { model: suggested }).graph;
+    const fixes = foundModelFixes(waiting, catalog, suggested, ENGINE_GUIDE);
+    expect(withFixes(waiting, fixes).nodes[0].arguments.model).toBe('image-flux3-klein');
+    const chosen = setArgument(withNodes('image.generate'), 'generate', { model: 'image-flux2-dev' }).graph;
+    expect(foundModelFixes(chosen, catalog, 'image-flux2-dev', ENGINE_GUIDE)).toEqual([]);
+    expect(foundModelFixes(waiting, ENGINE_CATALOG, suggested, ENGINE_GUIDE)).toEqual([]);
   });
 });

@@ -125,12 +125,74 @@ export async function verifyEditing(page, base, outDir) {
     await dragWire(port('render', 'prompt'), 120, 700);
     await page.getByText('Ask for it each run').click();
     await page.locator('.react-flow__node-graph-input').waitFor();
+    await verifyTextBoxConnector();
     await header('clip').click({ button: 'right' });
     await page.getByRole('menu', { name: 'Canvas' }).waitFor();
     await shot('canvas-menu');
     await page.getByRole('menuitem', { name: /^Duplicate/ }).click();
     await expectCount(nodes, 4, 'Duplicate from the menu');
     console.log('✓ a wire dropped on empty canvas adds what fits, and right-click opens a menu');
+  }
+
+  /** A new wire has to start from the text box's own connector, which people can see and grab. */
+  async function verifyTextBoxConnector() {
+    await page.waitForTimeout(350);
+    const connector = page.locator('.react-flow__node-graph-input .react-flow__handle');
+    const reachable = await connector.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const card = element.closest('.graph-input-node')?.getBoundingClientRect();
+      const at = (/** @type {number} */ x) => document.elementFromPoint(x, box.top + box.height / 2) === element;
+      const onEdge = Boolean(card) && Math.abs((box.left + box.right) / 2 - (card?.right ?? 0)) < 1.5;
+      return { onEdge, inside: at(box.left + 2), outside: at(box.right - 2) };
+    });
+    if (!reachable.onEdge || !reachable.inside || !reachable.outside) throw Error(`The text box connector can't be reached: ${JSON.stringify(reachable)}`);
+    await shot('text-box');
+    await dragWire(connector, 900, 640);
+    await page.getByPlaceholder('Connect to…').waitFor();
+    await page.keyboard.press('Escape');
+    console.log('✓ a text box shows its connector, and a wire can be dragged from it');
+  }
+
+  /** A download is reviewed first, even with no models at all, and unreadable drives are named. */
+  async function verifyMissingModels() {
+    const begin = async (/** @type {string} */ models, viewport = desktop) => {
+      await open(`empty=1&live=1&local=1&models=${models}`, viewport);
+      await page.getByRole('radio', { name: 'Image', exact: true }).click();
+      await page.getByRole('textbox', { name: 'Describe what to make' }).fill('A harbour at dawn');
+      await button('Get model and generate').waitFor();
+    };
+    const review = page.locator('.model-install-sheet');
+    const note = page.locator('.unread-places');
+    await begin('none');
+    await expectCount(note, 0, 'Drive note with every drive readable');
+    await button('Get model and generate').click();
+    await review.waitFor();
+    await begin('locked', mobile);
+    await note.scrollIntoViewIfNeeded();
+    await shot('locked-drives-mobile');
+    if (await note.evaluate((element) => element.scrollWidth > element.clientWidth + 1)) throw Error('The drive note overflows on a phone');
+    await begin('locked');
+    await note.getByText('can’t read Studio Drive and Archive', { exact: false }).waitFor();
+    await shot('locked-drives');
+    await button('Get model and generate').click();
+    await review.locator('.unread-places').waitFor();
+    await shot('locked-drives-review');
+    await review.getByRole('button', { name: 'Check again', exact: true }).click();
+    await page.getByText('Using FLUX 3 Klein').waitFor();
+    await page.locator('.app-progress').waitFor();
+    await expectCount(review, 0, 'Download review after an installed model turned up');
+    await begin('locked');
+    await button('Get model and generate').click();
+    await review.getByRole('button', { name: 'Check again', exact: true }).click();
+    await review.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.waitForTimeout(700);
+    await expectCount(review, 0, 'Download review canceled while checking');
+    if (await page.getByText('Using FLUX 3 Klein').count()) throw Error('A canceled check still changed the workflow');
+    await begin('locked');
+    await button('Check again').click();
+    await button('Generate').waitFor();
+    await expectCount(note, 0, 'Drive note after access was allowed');
+    console.log('✓ missing models are reviewed before downloading, and unreadable drives are named');
   }
 
   async function verifyFiles() {
@@ -246,6 +308,7 @@ export async function verifyEditing(page, base, outDir) {
   await verifyClipboard();
   await verifyKeyboardMove();
   await verifyWireDrop();
+  await verifyMissingModels();
   await verifyFiles();
   await verifyAsk();
   await verifyGallery();

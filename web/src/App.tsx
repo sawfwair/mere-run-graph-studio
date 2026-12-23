@@ -38,7 +38,8 @@ import { ModelInstallSheet } from './components/ModelInstallSheet';
 import { appSetup, applyAppSetup, buildVariationInputs, variationValues, type VariationCandidate } from './app-mode';
 import { copyNodes, PASTE_OFFSET, pasteNodes, type GraphFragment } from './clipboard';
 import { connectSuggestion, exposeArgument, exposeResult, wireField, wireSuggestions, type LooseWire } from './connections';
-import { currentModelId, EMPTY_GUIDE, modelTitle, parseModelGuide, withSuggestedModels, type ModelGuide } from './model-guide';
+import { currentModelId, EMPTY_GUIDE, isInstalled, modelTitle, parseModelGuide, withSuggestedModels, type ModelGuide } from './model-guide';
+import { parseUnreadPlaces, type UnreadPlace } from './model-places';
 import { buildModelVariants, executorsWithModel, missingModels, parseInstalledModels, parseInstalledModelsByExecutor, parseLocalModelInventory } from './models';
 import { CloudLanding } from './components/CloudLanding';
 import { CommandPalette, type PaletteGroup } from './components/CommandPalette';
@@ -108,7 +109,7 @@ import { saveBlob } from './media';
 import { freePosition, nextNodePosition } from './placement';
 import { isApplePlatform, shortcutLabel } from './platform';
 import { isBlankDocument, projectSlug } from './project-paths';
-import { readinessIssues, runBlockers, withFixes, type ReadinessIssue } from './readiness';
+import { foundModelFixes, readinessIssues, runBlockers, withFixes, type ReadinessIssue } from './readiness';
 import { shortcutCommand, shortcutView, type ShortcutCommand } from './shortcuts';
 import { buildStarter, type StarterGoal } from './starters';
 import { useDocumentGuard } from './use-document-guard';
@@ -155,14 +156,18 @@ import './styles.css';
 type PaletteScope = 'all' | 'nodes';
 type JsonDocument = 'workflow' | 'inputs';
 const EMPTY_MODELS: string[] = [];
+const NO_PLACES: UnreadPlace[] = [];
 
 function readModelInventory(runtime: StudioRuntime): Promise<CommandDocument<JsonValue> | null> {
   return runtime.executionScope === 'cloud' ? Promise.resolve(null) : runtime.models().catch(() => null);
 }
 
-/** What a target has installed, or null until any inventory has arrived. */
-function reportedModels(available: readonly string[], onTarget: string[] | undefined): string[] | null {
-  return available.length && onTarget ? onTarget : null;
+/**
+ * What a target has installed, or null while that is unknown. This computer's
+ * list is complete even when it is empty; a fleet may simply not report one.
+ */
+function reportedModels(target: string, available: readonly string[], onTarget: string[] | undefined): string[] | null {
+  return onTarget && (target === 'local' || available.length) ? onTarget : null;
 }
 
 /** Asking needs a text model on this computer, a workflow to change, and a view that shows the change. */
@@ -192,12 +197,14 @@ function installedModelSets(
   executorDocument: CommandDocument<JsonValue>,
   modelDocument: CommandDocument<JsonValue> | null,
   cloud: boolean,
-): { available: string[]; byExecutor: Record<string, string[]> } {
+): { available: string[]; byExecutor: Record<string, string[]>; unread: UnreadPlace[] } {
   const reported = parseInstalledModels(commandPayload(executorDocument));
-  const local = parseLocalModelInventory(modelDocument ? commandPayload(modelDocument) : undefined);
+  const inventory = modelDocument ? commandPayload(modelDocument) : undefined;
+  const local = parseLocalModelInventory(inventory);
   return {
-    available: [...new Set([...reported, ...local])],
-    byExecutor: { ...parseInstalledModelsByExecutor(commandPayload(executorDocument)), ...(cloud ? {} : { local }) },
+    available: [...new Set([...reported, ...(local ?? [])])],
+    byExecutor: { ...parseInstalledModelsByExecutor(commandPayload(executorDocument)), ...(cloud || !local ? {} : { local }) },
+    unread: parseUnreadPlaces(inventory),
   };
 }
 
@@ -347,15 +354,17 @@ function findModelRoute(
 
 // Exported so the visual harness (web/harness) can mount the real editor shell
 // against a mock runtime. Not otherwise used outside this module.
-function InstallSheet({ installs, guide, runsNext, scope, onClose }: {
+function InstallSheet({ installs, guide, unreadPlaces, onCheckModels, runsNext, scope, onClose }: {
   installs: ModelInstalls;
+  unreadPlaces: readonly UnreadPlace[];
+  onCheckModels: () => Promise<void>;
   guide: ModelGuide;
   runsNext: boolean;
   scope: StudioRuntime['executionScope'];
   onClose: () => void;
 }) {
   if (!installs.sheet) return null;
-  return <ModelInstallSheet {...installs.sheet} {...{ runsNext, onClose }}
+  return <ModelInstallSheet {...installs.sheet} {...{ unreadPlaces, onCheckModels, runsNext, onClose }}
     title={modelTitle(guide, installs.sheet.model)} profile={guide.profiles.get(currentModelId(guide, installs.sheet.model))} scope={scope === 'cloud' ? 'cloud' : 'local'} onConfirm={installs.confirm} />;
 }
 
@@ -460,12 +469,15 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   const [variationBusy, setVariationBusy] = useState(false);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [installedByExecutor, setInstalledByExecutor] = useState<Record<string, string[]>>({});
+  /** Places on this computer where mere.run keeps models but could not look. */
+  const [unreadPlaces, setUnreadPlaces] = useState<UnreadPlace[]>(NO_PLACES);
   const [appRunId, setAppRunId] = useState<string | null>(null);
   const [guide, setGuide] = useState<ModelGuide>(EMPTY_GUIDE);
   const { preferences: modelPreferences, preferModel } = useModelPreferences();
   // Set when a run is waiting for its model to finish installing.
   const [runWhenInstalled, setRunWhenInstalled] = useState(false);
-  const afterInstall = useRef<(installed: string[]) => void>(() => {});
+  const afterInstall = useRef<(installed: string[], changed?: WorkflowGraph) => void>(() => {});
+  const afterRecheck = useRef<(installed: string[], model: string) => void>(() => {});
   const [preflightDocument, setPreflightDocument] = useState<CommandDocument<JsonValue> | null>(null);
   const [preflightComparisons, setPreflightComparisons] = useState<{
     executor: string;
@@ -531,7 +543,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
 
   // Models installed on the selected target, or null until it reports them. They
   // scope every model picker to the place the workflow will actually run.
-  const targetModels = reportedModels(availableModels, installedByExecutor[executor]);
+  const targetModels = reportedModels(executor, availableModels, installedByExecutor[executor]);
   const installedOnTarget = targetModels ?? EMPTY_MODELS;
   const catalog = useMemo(
     () => withSuggestedModels(engineCatalog, targetModels, guide, modelPreferences),
@@ -588,7 +600,8 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     return () => { live = false; };
   }, [runtime]);
 
-  const refreshInstalledModels = useCallback(async () => {
+  /** Reads what is installed here, or null when it can't. */
+  const readInstalledModels = useCallback(async (): Promise<string[] | null> => {
     try {
       const [executorDocument, modelDocument] = await Promise.all([
         runtime.executors(),
@@ -597,11 +610,16 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       const models = installedModelSets(executorDocument, modelDocument, runtime.executionScope === 'cloud');
       setAvailableModels(models.available);
       setInstalledByExecutor(models.byExecutor);
-      afterInstall.current(models.byExecutor[homeTarget(runtime)] ?? models.available);
+      setUnreadPlaces(models.unread);
+      return models.byExecutor[homeTarget(runtime)] ?? models.available;
     } catch {
-      // Best-effort refresh; the prior installed set stays in view.
+      return null; // Best-effort refresh; the prior installed set stays in view.
     }
   }, [runtime]);
+  const refreshInstalledModels = useCallback(async () => {
+    const installed = await readInstalledModels();
+    if (installed) afterInstall.current(installed);
+  }, [readInstalledModels]);
 
   const canInstallModels = runtime.canInstallModels();
   const titleFor = useCallback((model: string) => modelTitle(guide, model), [guide]);
@@ -620,6 +638,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
         const models = installedModelSets(executorDocument, modelDocument, cloud);
         setAvailableModels(models.available);
         setInstalledByExecutor(models.byExecutor);
+        setUnreadPlaces(models.unread);
         const targets = executorTargets(executorDocument, cloud);
         setExecutors(targets);
         setExecutor((current) => (targets.includes(current) ? current : targets[0]));
@@ -1211,7 +1230,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       setDiagnosticTitle('Imported');
       setDiagnostics([{ severity: 'success', title: 'Project imported', message: file.name }]);
       pushToast('success', 'Project imported', file.name);
-      const missing = (availableModels.length ? missingModels(project.graph, availableModels, guide) : []).map(titleFor);
+      const missing = (Object.keys(installedByExecutor).length ? missingModels(project.graph, availableModels, guide) : []).map(titleFor);
       if (missing.length) {
         pushToast(
           'info',
@@ -1434,6 +1453,25 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     return fixed;
   };
 
+  // Looking again takes a moment, so this acts on the workflow and review as they are by then.
+  useEffect(() => {
+    afterRecheck.current = (installed, model) => {
+      if (installs.sheet?.model !== model) return;
+      const found = isInstalled(guide, model, installed) ? []
+        : foundModelFixes(graph, withSuggestedModels(engineCatalog, installed, guide, modelPreferences), model, guide);
+      const changed = found.length ? applyFixes(found) : graph;
+      if (runWhenInstalled) afterInstall.current(installed, changed);
+      else if (found.length) installs.close();
+      else beginInstall(model);
+    };
+  });
+  /** Looks again while a download is under review, and uses a model that turns up instead. */
+  const recheckForInstall = async () => {
+    const model = installs.sheet?.model;
+    const installed = await readInstalledModels();
+    if (installed && model) afterRecheck.current(installed, model);
+  };
+
   const showIssue = (issue: ReadinessIssue) => {
     if (issue.fix) applyFixes([issue]);
     if (issue.model && canInstallModels && executor === homeTarget(runtime)) beginInstall(issue.model);
@@ -1503,16 +1541,16 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   );
   // Once a model arrives, install the next one this workflow needs or start the waiting run.
   useEffect(() => {
-    afterInstall.current = (installed) => {
-      if (!runWhenInstalled || !graph.nodes.length) return;
-      const [next] = missingModels(graph, installed, guide);
+    afterInstall.current = (installed, changed = graph) => {
+      if (!runWhenInstalled || !changed.nodes.length) return;
+      const [next] = missingModels(changed, installed, guide);
       if (next) {
         beginInstall(next);
         return;
       }
       setRunWhenInstalled(false);
       installs.close();
-      void submitRun({ graph, inputs }, { keepView: view === 'app' });
+      void submitRun({ graph: changed, inputs }, { keepView: view === 'app' });
     };
   });
   const appModelRoute = useMemo(
@@ -1777,9 +1815,9 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
           run: () => switchMode(mode === 'easy' ? 'pro' : 'easy'),
         },
         ...THEME_CHOICES.map(({ id, label }) => ({
-          id: `theme-${id}`, title: `Appearance: ${label}`, keywords: 'theme color dark light mode', icon: <SunMoon size={14} />, run: () => setThemeChoice(id),
+          id: `theme-${id}`, title: `Appearance: ${label}`, keywords: 'theme color mode', icon: <SunMoon size={14} />, run: () => setThemeChoice(id),
         })),
-        { id: 'help', title: 'Shortcuts and tips', hint: '?', icon: <Command size={14} />, run: () => setHelpOpen(true) },
+        { id: 'help', title: 'Shortcuts and tips', keywords: 'help keyboard', hint: '?', icon: <Command size={14} />, run: () => setHelpOpen(true) },
       ],
     };
     const exampleGroup: PaletteGroup = {
@@ -2091,6 +2129,8 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
               <StartScreen
                 {...{ catalog, health, projects, templates, guide }}
                 installed={targetModels}
+                unreadPlaces={executor === 'local' ? unreadPlaces : NO_PLACES}
+                onCheckModels={refreshInstalledModels}
                 preferences={modelPreferences}
                 onPreferModel={preferModel}
                 busy={Boolean(busy)}
@@ -2285,7 +2325,8 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       {example ? <ExampleDialog {...{ example, catalog, guide }} installed={targetModels} preferences={modelPreferences}
         onPreferModel={preferModel} onRemix={() => remixExample(example)} onClose={() => setExample(null)} /> : null}
       <InstallSheet
-        {...{ installs, guide }}
+        {...{ installs, guide, unreadPlaces }}
+        onCheckModels={recheckForInstall}
         runsNext={runWhenInstalled}
         scope={runtime.executionScope}
         onClose={closeInstall}

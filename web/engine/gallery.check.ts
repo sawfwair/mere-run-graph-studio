@@ -20,7 +20,7 @@ describe.skipIf(!ENGINE || !REQUESTED.length || !OUT)('gallery', () => {
       engineJson('graph', 'catalog'), engineJson('model', 'capabilities', '--all'), engineJson('model', 'list'),
     ]);
     const guide = parseModelGuide(capabilities);
-    const installed = parseLocalModelInventory(inventory);
+    const installed = (parseLocalModelInventory(inventory) ?? []);
     const document = buildExample(example, decodeArray(catalogDocument.nodes, decodeCatalogEntry));
     if (!document) throw new Error('This engine cannot run the whole example');
     expect(example.made.models.filter((id) => !isInstalled(guide, id, installed))).toEqual([]);

@@ -1520,7 +1520,8 @@ dialog.wide-dialog, dialog.app-sharing-dialog { width: min(660px, calc(100vw - 3
 .template-form { max-height: min(60vh, 520px); overflow: auto; padding-right: 4px; }
 
 .graph-output-node { width: 220px; height: 58px; display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; gap: 9px; padding: 0 11px; border-radius: 6px; box-shadow: var(--shadow-node); }
-.graph-input-node { position: relative; width: 224px; overflow: hidden; border-radius: 8px; box-shadow: var(--shadow-node); }
+/* Nothing here may clip: the connector sits half outside the box. */
+.graph-input-node { position: relative; width: 224px; border-radius: 8px; box-shadow: var(--shadow-node); }
 .graph-input-node.t-asset { border-color: color-mix(in srgb, var(--port-asset) 45%, var(--line)); }
 .graph-input-node.t-text { border-color: color-mix(in srgb, var(--port-text) 45%, var(--line)); }
 .graph-input-node.t-number { border-color: color-mix(in srgb, var(--port-number) 45%, var(--line)); }
@@ -1533,12 +1534,11 @@ dialog.wide-dialog, dialog.app-sharing-dialog { width: min(660px, calc(100vw - 3
 .graph-input-icon { width: 28px; height: 28px; display: grid; place-items: center; color: var(--port-data); border: 1px solid color-mix(in srgb, var(--port-data) 35%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--port-data) 10%, transparent); }
 .graph-input-node.t-asset .graph-input-icon { color: var(--port-asset); border-color: color-mix(in srgb, var(--port-asset) 35%, transparent); background: color-mix(in srgb, var(--port-asset) 10%, transparent); }
 .graph-input-node p { min-height: 42px; margin: 0; padding: 10px 11px; overflow: hidden; color: var(--soft); font: var(--text-xs)/1.45 var(--mono); overflow-wrap: anywhere; }
-.graph-input-media { position: relative; min-height: 52px; background: var(--well); }
+.graph-input-media { position: relative; min-height: 52px; overflow: hidden; border-radius: 0 0 11px 11px; background: var(--well); }
 .graph-input-media img,
 .graph-input-media video { width: 100%; max-height: 148px; display: block; object-fit: cover; }
 .graph-input-media audio { width: calc(100% - 12px); height: 34px; margin: 10px 6px 28px; }
 .graph-input-media > span { position: absolute; right: 6px; bottom: 6px; left: 6px; overflow: hidden; padding: 3px 5px; border-radius: 6px; font: var(--text-xs) var(--mono); text-overflow: ellipsis; white-space: nowrap; color: var(--on-media); background: var(--media-shade); }
-.graph-input-handle { right: -5px !important; }
 .graph-output-node.selected { border-color: var(--warning); box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 25%, transparent); }
 .graph-output-node > span:last-child { min-width: 0; display: flex; flex-direction: column; }
 .graph-output-node strong { overflow: hidden; font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
@@ -1929,6 +1929,7 @@ dialog.wide-dialog, dialog.app-sharing-dialog { width: min(660px, calc(100vw - 3
 .model-install-bar.indeterminate span { width: 34%; animation: model-install-slide 1.15s ease-in-out infinite; }
 @keyframes model-install-slide { 0% { margin-left: -34%; } 100% { margin-left: 100%; } }
 .model-install-detail { color: var(--soft); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-install-sheet > .unread-places { margin: 0 16px 14px; }
 .model-install-next { margin: 0; padding: 0 18px 12px; color: var(--soft); font-size: var(--text-md); }
 .model-install-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 13px 16px; border-top: 1px solid var(--line); }
 .model-install-hint { margin-right: auto; color: var(--soft); font-size: var(--text-sm); }
@@ -2031,7 +2032,7 @@ dialog.wide-dialog, dialog.app-sharing-dialog { width: min(660px, calc(100vw - 3
 .port-required { font-size: var(--text-xs); font-weight: 500; }
 .port-type { font: var(--text-xs) var(--mono); color: var(--soft); white-space: nowrap; }
 .port-column.outputs { border-left: 0; }
-.workflow-node .port-handle { width: 10px !important; height: 10px !important; border: 2px solid var(--sheet) !important; }
+.workflow-node .port-handle, .graph-input-node .port-handle { width: 10px !important; height: 10px !important; border: 2px solid var(--sheet) !important; }
 .node-hidden-inputs { margin: 0 16px 12px; font-size: var(--text-sm); }
 .node-params { padding: 2px 16px 14px; gap: 6px; }
 .param-chip { padding: 5px 7px; border-radius: 6px; background: var(--well); border: 1px solid var(--hairline); }
@@ -2333,6 +2334,11 @@ button.readiness:hover { border-color: var(--cat-text); background: var(--raised
 .starter-model select { width: auto; max-width: 230px; min-height: 26px; padding: 2px 24px 2px 7px; border-color: transparent; color: var(--ink); background-color: transparent; font-size: var(--text-md); font-weight: 600; text-overflow: ellipsis; }
 .starter-model select:hover, .starter-model select:focus-visible { border-color: var(--line-strong); }
 .starter-actions .command-button { height: 34px; white-space: nowrap; }
+.unread-places { display: flex; align-items: flex-start; gap: 9px; padding: 11px 12px; border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--line)); border-radius: 10px; color: var(--soft); background: var(--sheet); font-size: var(--text-sm); line-height: 1.5; }
+.unread-places > svg { flex: none; margin-top: 3px; color: var(--warning); }
+.unread-places p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.unread-places strong { color: var(--ink); font-weight: 600; }
+.unread-places .command-button { flex: none; }
 .starter-status { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; min-height: 120px; margin: 0; color: var(--soft); font-size: var(--text-md); text-align: center; }
 .starter-status p { width: 100%; margin: 0; line-height: 1.6; }
 .start-more { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-start; }
@@ -2455,6 +2461,9 @@ button.readiness:hover { border-color: var(--cat-text); background: var(--raised
   .starter-actions { flex-wrap: wrap; padding: 8px 12px 12px; }
   .starter-models { flex: 1 0 100%; }
   .starter-actions .command-button { flex: 1; height: 42px; }
+  .unread-places { flex-wrap: wrap; }
+  .unread-places p { flex-basis: calc(100% - 30px); }
+  .unread-places .command-button { flex: 1; height: 40px; }
   .start-more .command-button { height: 40px; }
   .start-list button { min-height: 48px; }
   .dialog-actions .command-button { min-height: 40px; }

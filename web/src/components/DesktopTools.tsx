@@ -63,7 +63,8 @@ function RuntimeStatus({ status: { mere_run: tool } }: { status: DesktopStatus }
 }
 
 function Extras({ plugins, source, busy, reviewing, onSource, onPlan }: {
-  plugins: Plugin[];
+  /** Null until the list has loaded. */
+  plugins: Plugin[] | null;
   source: boolean;
   busy: boolean;
   reviewing: boolean;
@@ -72,9 +73,9 @@ function Extras({ plugins, source, busy, reviewing, onSource, onPlan }: {
 }) {
   return <>
     <p>You choose models inside Graph Studio, on each node. It shows the download size and any license terms before downloading.</p>
-    <details><summary>Optional plugins <small>{plugins.filter((plugin) => plugin.verified).length} verified</small></summary>
+    <details><summary>Optional plugins {plugins ? <small>{plugins.filter((plugin) => plugin.verified).length} verified</small> : null}</summary>
       <label><input type="checkbox" checked={source} disabled={busy || reviewing} onChange={(event) => onSource(event.target.checked)} /> Install from source with pipx</label>
-      <PluginRows plugins={plugins} busy={busy} onPlan={onPlan} />
+      <PluginRows plugins={plugins ?? []} busy={busy} onPlan={onPlan} />
     </details>
   </>;
 }
@@ -91,7 +92,7 @@ function Verified({ result }: { result: JsonObject }) {
 }
 
 export function DesktopTools({ runtime, status, onStatus }: { runtime: SetupRuntime; status: DesktopStatus; onStatus: (status: DesktopStatus) => void }): ReactElement {
-  const [plugins, setPlugins] = useState<Plugin[]>([]);
+  const [plugins, setPlugins] = useState<Plugin[] | null>(null);
   const [plan, setPlan] = useState<{ id: string; text: string; source: boolean } | null>(null)
   const [source, setSource] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);

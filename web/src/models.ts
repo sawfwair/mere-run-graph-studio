@@ -42,9 +42,10 @@ export function parseInstalledModels(document: JsonValue | undefined): string[] 
 }
 
 /** Local `mere.run model list --json` is an inventory of installed and missing
- * models. Only usable installed rows belong in the selector. */
-export function parseLocalModelInventory(document: JsonValue | undefined): string[] {
-  if (!isObject(document) || !isObject(document.inventory) || !Array.isArray(document.inventory.rows)) return [];
+ * models. Only usable installed rows belong in the selector. Null means there
+ * was no list to read, which is not the same as having no models. */
+export function parseLocalModelInventory(document: JsonValue | undefined): string[] | null {
+  if (!isObject(document) || !isObject(document.inventory) || !Array.isArray(document.inventory.rows)) return null;
   return [...new Set(document.inventory.rows.flatMap((row) => (
     isObject(row) && typeof row.id === 'string' && row.status === 'installed' && row.runtimeAvailable !== false
       ? [row.id]

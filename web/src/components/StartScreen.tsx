@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { AudioWaveform, Clapperboard, Download, FolderOpen, Image as ImageIcon, MessageSquareQuote, Music, Plus, RotateCw, SlidersHorizontal, Sparkles, Video, Workflow } from 'lucide-react';
 
 import type { GalleryExample } from '../gallery';
+import type { UnreadPlace } from '../model-places';
 import { shortcutLabel } from '../platform';
 import { recentProjects } from '../project-paths';
 import { starterGoals, type StarterGoal } from '../starters';
@@ -9,6 +10,7 @@ import { formatRelativeTime } from '../ui';
 import type { CatalogEntry, ProjectSummary, TemplateEntry } from '../types';
 import { ExampleGallery } from './Gallery';
 import { StepModelRow, stepModel, type ModelChoice } from './StepModels';
+import { UnreadPlacesNote } from './UnreadPlacesNote';
 
 const GOAL_ICONS: Record<StarterGoal['id'], ReactElement> = {
   image: <ImageIcon size={15} />,
@@ -19,7 +21,13 @@ const GOAL_ICONS: Record<StarterGoal['id'], ReactElement> = {
   sfx: <AudioWaveform size={15} />,
 };
 
-interface StartScreenProps extends ModelChoice {
+interface ModelPlaces {
+  /** Where installed models may be that mere.run could not read. */
+  unreadPlaces: readonly UnreadPlace[];
+  onCheckModels: () => Promise<void>;
+}
+
+interface StartScreenProps extends ModelChoice, ModelPlaces {
   catalog: CatalogEntry[];
   health: 'connecting' | 'ready' | 'error';
   busy: boolean;
@@ -50,7 +58,7 @@ function GoalPicker({ goals, goal, onGoal }: { goals: StarterGoal[]; goal: Start
   );
 }
 
-function PromptStarter({ goals, busy, onStart, ...choice }: { goals: StarterGoal[]; busy: boolean; onStart: StartScreenProps['onStart'] } & ModelChoice) {
+function PromptStarter({ goals, busy, onStart, unreadPlaces, onCheckModels, ...choice }: { goals: StarterGoal[]; busy: boolean; onStart: StartScreenProps['onStart'] } & ModelChoice & ModelPlaces) {
   const [goalId, setGoalId] = useState(goals[0].id);
   const [prompt, setPrompt] = useState('');
   const goal = goals.find((candidate) => candidate.id === goalId) ?? goals[0];
@@ -83,13 +91,14 @@ function PromptStarter({ goals, busy, onStart, ...choice }: { goals: StarterGoal
           </button>
         </div>
       </div>
+      {needsDownload ? <UnreadPlacesNote places={unreadPlaces} onCheckAgain={onCheckModels} /> : null}
     </form>
   );
 }
 
-function StarterArea({ catalog, health, busy, guide, installed, preferences, onPreferModel, onStart, onReconnect, onAddNode }: StartScreenProps) {
+function StarterArea({ catalog, health, busy, guide, installed, preferences, unreadPlaces, onCheckModels, onPreferModel, onStart, onReconnect, onAddNode }: StartScreenProps) {
   const goals = useMemo(() => starterGoals(catalog), [catalog]);
-  if (goals.length) return <PromptStarter {...{ goals, busy, guide, installed, preferences, onPreferModel, onStart }} />;
+  if (goals.length) return <PromptStarter {...{ goals, busy, guide, installed, preferences, unreadPlaces, onCheckModels, onPreferModel, onStart }} />;
   if (health === 'connecting') return <p className="starter-status" role="status"><span className="app-spinner" /> Finding out what this computer can make</p>;
   if (health === 'error') {
     return <div className="starter-status error" role="status"><p>Graph Studio can’t reach mere.run, so it doesn’t know which nodes are available.</p>

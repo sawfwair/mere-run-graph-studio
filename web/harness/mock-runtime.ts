@@ -12,18 +12,46 @@ import type { CatalogEntry, CommandDocument, ModelPull, StudioDocument } from '.
 const ok = <T>(result: T | null, error = ''): CommandDocument<T> => ({ exit_code: error ? 1 : 0, result, stdout: '', stderr: error });
 const idle = (): ModelPull => ({ model: '', state: 'installed', percent: 100, received_bytes: null, total_bytes: null, detail: '', install_path: null, stderr: '', updated_at: '' });
 
+const LOCKED_DRIVES = [
+  { path: '/Volumes/Studio Drive/models/image', problem: 'denied' },
+  { path: '/Volumes/Studio Drive/models/video', problem: 'denied' },
+  { path: '/Volumes/Archive/models', problem: 'denied' },
+];
+
 // One node from a plugin, so provider badges and picture-only inputs are covered.
 const PLUGIN_NODES: CatalogEntry[] = [
   { kind: 'image.upscale', title: 'Upscale image', category: 'image', provider: { id: 'mere-image-compose' }, inputs: [{ name: 'image', type: 'asset', required: true }], outputs: [{ name: 'image', type: 'asset' }] },
 ];
 export const HARNESS_CATALOG: CatalogEntry[] = [...ENGINE_NODES, ...PLUGIN_NODES];
 
-export function createMockRuntime(example = false, templates = false, controls = false, local = false): StudioRuntime {
+/** What `mere.run model list` reports: every known model, and the places it could not read. */
+function modelInventory(installed: readonly string[], unread: { path: string; problem: string }[]) {
+  const missing = INSTALLED_MODELS.filter((id) => !installed.includes(id));
+  return { inventory: {
+    rows: [
+      ...installed.map((id) => ({ id, status: 'installed', runtimeAvailable: true })),
+      ...missing.map((id) => ({ id, status: 'missing', runtimeAvailable: false })),
+    ],
+    complete: unread.length === 0, locationIssues: unread,
+  } };
+}
+
+export function createMockRuntime(example = false, templates = false, controls = false, local = false, noModels = false, lockedDrives = false): StudioRuntime {
+  let drivesLocked = lockedDrives;
+  let looks = 0;
   const mock: StudioRuntime = {
     executionScope: local ? 'local' as const : 'cloud' as const,
     catalog: async () => ok({ nodes: [...HARNESS_CATALOG, ...(controls ? CHOICE_CATALOG.filter((entry) => !HARNESS_CATALOG.some((known) => known.kind === entry.kind)) : [])] }),
     executors: async () => ok({ executors: local ? [] : [{ reference: 'relay:fleet', kind: 'relay', name: 'fleet', installed_model_ids: INSTALLED_MODELS }] }),
-    models: async () => ok({ inventory: { rows: INSTALLED_MODELS.map((id) => ({ id, status: 'installed', runtimeAvailable: true })) } }),
+    // Access is granted by the second look, as if someone had just changed it in System Settings.
+    models: async () => {
+      looks += 1;
+      if (lockedDrives && looks > 1) await new Promise((resolve) => { setTimeout(resolve, 400); }); // drives take a moment
+      const unread = drivesLocked ? LOCKED_DRIVES : [];
+      const document = ok(modelInventory(noModels || drivesLocked ? [] : INSTALLED_MODELS, unread));
+      drivesLocked = false;
+      return document;
+    },
     modelCapabilities: async () => ok(ENGINE_CAPABILITIES),
     ...(local ? { ask: answerAsk, cancelAsk: async () => undefined } : {}),
     probeExecutor: async () => ok({ installed_model_ids: INSTALLED_MODELS }),
