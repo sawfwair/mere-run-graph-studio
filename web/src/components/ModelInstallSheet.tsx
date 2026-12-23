@@ -4,13 +4,18 @@ import { AlertTriangle, CheckCircle2, Cpu, Download, HardDrive, Loader2, X } fro
 
 import type { ModelProfile } from '../model-guide';
 import { formatBytes, pullFraction, summarizeModelPreflight, type ModelPreflightSummary } from '../model-install';
+import type { UnreadPlace } from '../model-places';
 import type { CommandDocument, ModelPull } from '../types';
+import { UnreadPlacesNote } from './UnreadPlacesNote';
 
 export interface ModelInstallSheetProps {
   model: string;
   title: string;
   /** What the model is for, and its size when the preflight cannot say yet. */
   profile: ModelProfile | undefined;
+  /** Where this model may already be, if mere.run could look there. */
+  unreadPlaces: readonly UnreadPlace[];
+  onCheckModels: () => Promise<void>;
   /** A run starts by itself once this model is installed. */
   runsNext: boolean;
   scope: 'local' | 'cloud';
@@ -215,7 +220,7 @@ function installGuards(summary: ModelPreflightSummary | null, choice: InstallCho
 }
 
 export function ModelInstallSheet(props: ModelInstallSheetProps): ReactElement {
-  const { model, title, profile, runsNext, scope, preflight, preflightError, pull, starting, onConfirm, onClose } = props;
+  const { model, title, profile, unreadPlaces, onCheckModels, runsNext, scope, preflight, preflightError, pull, starting, onConfirm, onClose } = props;
   const summary = useMemo(
     () => (preflight ? summarizeModelPreflight(model, preflight) : null),
     [model, preflight],
@@ -266,6 +271,7 @@ export function ModelInstallSheet(props: ModelInstallSheetProps): ReactElement {
           choice={choice}
           onChoice={setChoice}
         />
+        {pull ? null : <UnreadPlacesNote places={unreadPlaces} onCheckAgain={onCheckModels} />}
         {runsNext && pull?.state !== 'failed' ? <p className="model-install-next">Your workflow starts as soon as this is installed.</p> : null}
         <InstallActions
           model={model}

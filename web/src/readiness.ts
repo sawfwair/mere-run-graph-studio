@@ -154,6 +154,20 @@ export function runBlockers(issues: readonly ReadinessIssue[]): ReadinessIssue[]
   return issues.filter((issue) => issue.severity === 'blocker');
 }
 
+/**
+ * Steps set to download `model` only because no installed one could be seen, now
+ * that `catalog` suggests one. A model someone chose for themselves is left alone.
+ */
+export function foundModelFixes(graph: WorkflowGraph, catalog: CatalogEntry[], model: string, guide: ModelGuide): ReadinessIssue[] {
+  return graph.nodes.flatMap((node) => {
+    const entry = catalog.find((candidate) => candidate.kind === node.kind);
+    const field = entry?.inputs.find((candidate) => candidate.name === modelFieldFor(entry));
+    if (!entry || !field || typeof field.suggested !== 'string') return [];
+    if (node.arguments[field.name] !== model || field.suggested === model || pickDownload(entry, guide)?.id !== model) return [];
+    return [{ id: `model:${node.id}`, severity: 'warning' as const, title: `Use an installed model for ${entry.title}`, nodeId: node.id, fix: { field: field.name, value: field.suggested } }];
+  });
+}
+
 /** The graph with every one-step fix applied. */
 export function withFixes(graph: WorkflowGraph, issues: readonly ReadinessIssue[]): WorkflowGraph {
   const fixes = new Map(issues.flatMap((issue) => (issue.fix && issue.nodeId ? [[issue.nodeId, issue.fix] as const] : [])));

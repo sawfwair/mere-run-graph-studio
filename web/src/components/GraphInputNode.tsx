@@ -90,7 +90,7 @@ function GraphInputNodeView({ data, selected }: NodeProps<GraphInputFlowNode>) {
         type="source"
         position={Position.Right}
         id={GRAPH_INPUT_HANDLE}
-        className={`port-handle graph-input-handle t-${portTypeKey(definition.type)}`}
+        className={`port-handle t-${portTypeKey(definition.type)}`}
         title={`Connect ${name}`}
       />
     </article>

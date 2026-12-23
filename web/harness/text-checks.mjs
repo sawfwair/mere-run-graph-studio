@@ -33,6 +33,15 @@ const run = async (page) => {
 };
 /** @type {(page: Page) => Promise<void>} */
 const selectNode = async (page) => { await page.locator('.react-flow__node-workflow .workflow-node-header').first().click(); };
+/** @type {(page: Page) => Promise<void>} */
+const lockedDrives = async (page) => { await page.getByRole('radio', { name: 'Image', exact: true }).click(); await page.locator('.unread-places').waitFor(); };
+/** @type {(page: Page) => Promise<void>} */
+const lockedDrivesReview = async (page) => {
+  await lockedDrives(page);
+  await page.getByRole('textbox', { name: 'Describe what to make' }).fill('A harbour at dawn');
+  await page.getByRole('button', { name: 'Get model and generate', exact: true }).click();
+  await page.locator('.model-install-sheet .unread-places').waitFor();
+};
 /** @type {Screen[]} */
 const SCREENS = [
   ['canvas', 'example=1', DESKTOP], ['pro canvas', 'mode=pro&focus=0', DESKTOP], ['start screen', 'empty=1&local=1', DESKTOP],
@@ -40,6 +49,7 @@ const SCREENS = [
   ['phone canvas', 'example=1', PHONE], ['phone start screen', 'empty=1&local=1', PHONE], ['phone app', 'example=1', PHONE, tab('App')],
   ['phone library', '', PHONE, tab('Library')], ['phone inspector', 'mode=pro', PHONE, tab('Inspect')], ['phone board', '', PHONE, tab('Board')],
   ['ask', 'local=1', DESKTOP, ask], ['phone ask', 'local=1', PHONE, ask],
+  ['locked drives', 'empty=1&local=1&models=locked', DESKTOP, lockedDrives], ['phone locked drives', 'empty=1&local=1&models=locked', PHONE, lockedDrivesReview],
   ['example', 'empty=1&local=1', DESKTOP, example], ['phone example', 'empty=1&local=1', PHONE, example],
   ['selected node', 'mode=pro&example=1&focus=0', DESKTOP, selectNode], ['running', 'live=1&hold=1', DESKTOP, run],
   ['prepare', 'mode=pro', DESKTOP, tab('Prepare')], ['program', 'mode=pro', DESKTOP, tab('Program')], ['JSON', 'mode=pro', DESKTOP, tab('JSON')], ['runs', 'mode=pro', DESKTOP, tab('Runs')],

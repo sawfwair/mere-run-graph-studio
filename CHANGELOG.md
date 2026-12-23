@@ -56,6 +56,12 @@ Notable changes to Mere Graph Studio, newest first.
 - Finished video and audio play in the app.
 - When macOS asks to let Studio read an external drive or one of your folders,
   the message says why.
+- If Studio can't read a drive where you keep models, it says so and lets you
+  check again, instead of only offering to download them.
+- With no models installed, **Generate** shows the download and its terms first.
+  Before, it started a run that had no model to use.
+- Text, image, and other input boxes on the canvas show their connector, so you
+  can drag a connection from them.
 - Checking a connected machine from the desktop app works.
 - Steps moved with the arrow keys stay where you put them.
 - Renaming a workflow input no longer changes other inputs whose names start the

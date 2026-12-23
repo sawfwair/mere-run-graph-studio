@@ -52,6 +52,12 @@ describe('installed-model discovery', () => {
       { id: 'video-ltx23-av-mlx', status: 'installed', runtimeAvailable: true },
     ] } })).toEqual(['video-ltx23-av-mlx']);
   });
+
+  it('tells a computer with no models from a list that never arrived', () => {
+    expect(parseLocalModelInventory({ inventory: { rows: [{ id: 'video-missing', status: 'missing' }] } })).toEqual([]);
+    expect(parseLocalModelInventory({ inventory: {} })).toBeNull();
+    expect(parseLocalModelInventory(undefined)).toBeNull();
+  });
 });
 
 describe('candidate models', () => {

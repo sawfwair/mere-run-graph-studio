@@ -18,6 +18,7 @@ export default defineConfig({
         'src/media.ts',
         'src/model-install.ts',
         'src/model-guide.ts',
+        'src/model-places.ts',
         'src/models.ts',
         'src/node-data.ts',
         'src/placement.ts',

@@ -22,6 +22,8 @@ import '../src/styles.css';
 //   ?mode=pro      start in Pro mode (default: easy)
 //   ?theme=dark    dark colors, or `system` (default: light)
 //   ?empty=1       start with an empty graph (default: a 2-node / 1-link graph)
+//   ?local=1       run on this computer instead of a fleet
+//   ?models=none   no models installed, or `locked` for drives that can't be read at first
 
 const params = new URLSearchParams(window.location.search);
 const set = (key: string, value: string) => { try { window.localStorage.setItem(key, value); } catch { /* private mode */ } };
@@ -41,7 +43,7 @@ if (params.get('empty') === '1') {
   set('mere.graph-studio.recovery.v1', JSON.stringify(project));
 }
 
-const mock = createMockRuntime(params.has('example'), params.has('template'), params.has('controls'), params.has('local'));
+const mock = createMockRuntime(params.has('example'), params.has('template'), params.has('controls'), params.has('local'), params.get('models') === 'none', params.get('models') === 'locked');
 const timeline = params.has('live') ? liveRuntime(mock, { fail: params.get('live') === 'failed', faults: params.get('live') === 'faults', hold: params.has('hold') }) : mock;
 const runtime = params.has('sharing') ? new SharingRuntime(timeline) : timeline;
 const desktopStatus: DesktopStatus = {

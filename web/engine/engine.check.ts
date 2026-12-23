@@ -5,11 +5,12 @@ import { ENGINE_CATALOG } from '../src/engine-fixture.test-support';
 import { GALLERY, buildExample } from '../src/gallery';
 import { parseModelGuide, pickDownload, pickInstalled, withSuggestedModels, type ModelGuide } from '../src/model-guide';
 import { summarizeModelPreflight } from '../src/model-install';
+import { parseUnreadPlaces } from '../src/model-places';
 import { parseLocalModelInventory } from '../src/models';
 import { readinessIssues } from '../src/readiness';
 import { buildStarter, starterGoals, type StarterGoal } from '../src/starters';
 import type { CatalogEntry, StudioDocument } from '../src/types';
-import { ENGINE, engine, engineJson, onDisk } from './engine';
+import { ENGINE, engine, engineJson, engineJsonWith, onDisk, withLockedFolder } from './engine';
 
 // Nothing here downloads a model or generates anything: every command either
 // reads the engine's state or plans a run without starting it.
@@ -24,7 +25,7 @@ describe.skipIf(!ENGINE)(`mere.run at ${ENGINE ?? 'no known location'}`, () => {
       engineJson('graph', 'catalog'), engineJson('model', 'capabilities', '--all'), engineJson('model', 'list'),
     ]);
     guide = parseModelGuide(capabilities);
-    installed = parseLocalModelInventory(inventory);
+    installed = parseLocalModelInventory(inventory) ?? [];
     catalog = withSuggestedModels(decodeArray(catalogDocument.nodes, decodeCatalogEntry), installed, guide, {});
     goals = starterGoals(catalog);
   });
@@ -43,6 +44,15 @@ describe.skipIf(!ENGINE)(`mere.run at ${ENGINE ?? 'no known location'}`, () => {
     const steps = goals.flatMap((goal) => goal.steps);
     const without = steps.filter((entry) => !pickInstalled(entry, installed, guide) && !pickDownload(entry, guide));
     expect(without.map((entry) => entry.kind)).toEqual([]);
+  });
+
+  it('names a models folder it cannot read, and still lists what is missing', async () => {
+    const { folder, inventory } = await withLockedFolder(async (locked) => ({
+      folder: locked, inventory: await engineJsonWith({ MERERUN_MODELS_DIR: locked }, 'model', 'list'),
+    }));
+    const unread = parseUnreadPlaces(inventory).filter((place) => place.path.endsWith(folder.split('/').at(-1) ?? folder));
+    expect(unread.map((place) => place.problem)).toEqual(['denied']);
+    expect(parseLocalModelInventory(inventory)).not.toBeNull();
   });
 
   /** What the engine says about running a workflow. Without its models it is only asked about the shape. */

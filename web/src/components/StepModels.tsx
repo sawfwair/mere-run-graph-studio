@@ -36,7 +36,7 @@ export function StepModelRow({ step, labelled, guide, onPreferModel }: { step: S
   const label = labelled ? `${step.entry.title} with` : 'Made with';
   if (step.missing) {
     const size = formatBytes(step.downloadBytes);
-    return <span className="starter-model missing"><Download size={12} /> {labelled ? `${step.entry.title} needs` : 'Needs'} <b>{title}</b>{size ? `, a ${size} download` : ''}</span>;
+    return <span className="starter-model missing"><Download size={12} /> <span>{labelled ? `${step.entry.title} needs` : 'Needs'} <b>{title}</b>{size ? `, a ${size} download` : ''}</span></span>;
   }
   if (step.choices.length < 2) return <span className="starter-model"><Cpu size={12} /> {label} <b>{title}</b></span>;
   return (
