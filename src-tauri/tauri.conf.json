@@ -49,7 +49,7 @@
       "frameworks": ["./.sparkle/Sparkle.framework"],
       "dmg": {
         "background": "./installer/background.jpg",
-        "windowSize": { "width": 660, "height": 440 },
+        "windowSize": { "width": 660, "height": 468 },
         "appPosition": { "x": 140, "y": 228 },
         "applicationFolderPosition": { "x": 520, "y": 228 }
       }
