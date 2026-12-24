@@ -92,9 +92,8 @@ test('the public repository surface is complete and contains no credential artif
 
 test('brand assets have canonical sources and release-safe dimensions', async () => {
   const expectedPngDimensions = new Map([
-    ['web/public/graph-studio-og.png', [1200, 630]],
     ['web/public/apple-touch-icon.png', [180, 180]],
-    ['src-tauri/icons/app-icon-source.png', [1254, 1254]],
+    ['src-tauri/icons/app-icon-source.png', [1024, 1024]],
     ['src-tauri/icons/icon.png', [512, 512]],
     ['src-tauri/icons/32x32.png', [32, 32]],
   ]);
@@ -108,6 +107,12 @@ test('brand assets have canonical sources and release-safe dimensions', async ()
   for (const path of [
     'web/public/brand/mark.svg',
     'web/public/brand/lockup.svg',
+    'web/public/brand/lockup-dark.svg',
+    'web/public/graph-studio-og.jpg',
+    'src-tauri/installer/background.jpg',
+    'scripts/brand/app-icon-art.png',
+    'scripts/brand/icon.html',
+    'scripts/brand/installer.html',
     'scripts/brand/graph-studio-og.html',
     'scripts/render-brand-assets.mjs',
   ]) assert.ok(await exists(join(root, path)), `${path} is a required brand source`);
@@ -115,7 +120,7 @@ test('brand assets have canonical sources and release-safe dimensions', async ()
   const webDocument = await text('web/index.html');
   assert.match(webDocument, /href="\/brand\/mark\.svg"/u);
   assert.match(webDocument, /href="\/apple-touch-icon\.png"/u);
-  assert.match(webDocument, /content="https:\/\/studio\.mere\.run\/graph-studio-og\.png"/u);
+  assert.match(webDocument, /content="https:\/\/studio\.mere\.run\/graph-studio-og\.jpg"/u);
 });
 
 test('automation is least-privilege and third-party actions are immutable', async () => {

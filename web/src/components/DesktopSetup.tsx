@@ -2,7 +2,7 @@ import { useState, type ReactElement, type ReactNode } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { CheckCircle2, ChevronRight, FolderOpen, HardDrive, TerminalSquare, X } from 'lucide-react';
 
-import { BrandMark } from './BrandMark';
+import appIcon from '../assets/app-icon.webp';
 import type { DesktopConfiguration, DesktopStatus } from '../runtime';
 
 interface DesktopSetupProps {
@@ -18,7 +18,7 @@ interface DesktopSetupProps {
 function SetupHeading({ status, settings, onCancel }: Pick<DesktopSetupProps, 'status' | 'settings' | 'onCancel'>) {
   return (
     <div className="setup-heading">
-      <BrandMark size={44} />
+      <img src={appIcon} width={64} height={64} alt="" />
       <div>
         <span className="setup-eyebrow">Mere Graph Studio {status.app_version}</span>
         <h1 id="setup-title">{settings ? 'Desktop settings' : 'Set up Graph Studio'}</h1>

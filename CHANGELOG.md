@@ -11,6 +11,9 @@ Notable changes to Mere Graph Studio, newest first.
   in the status bar.
 - The three header rows are now two, and panels meet the window edges, so the
   canvas has more room.
+- Graph Studio has a new icon: a cable car that carries your work from one step
+  to the next. It's a sibling of the `mere.run` icon, and the website, link
+  previews, and app toolbar match it.
 - Notices no longer cover the run controls or the side panels.
 
 ### Start here

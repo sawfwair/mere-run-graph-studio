@@ -46,7 +46,13 @@
     "macOS": {
       "minimumSystemVersion": "13.0",
       "signingIdentity": "-",
-      "frameworks": ["./.sparkle/Sparkle.framework"]
+      "frameworks": ["./.sparkle/Sparkle.framework"],
+      "dmg": {
+        "background": "./installer/background.jpg",
+        "windowSize": { "width": 660, "height": 440 },
+        "appPosition": { "x": 140, "y": 228 },
+        "applicationFolderPosition": { "x": 520, "y": 228 }
+      }
     },
     "windows": {
       "wix": {

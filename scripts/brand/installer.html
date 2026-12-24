@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- The macOS disk image window, 660 by 440 points at double size. The app and the
+     Applications folder sit on the two lamps: see bundle.macOS.dmg in tauri.conf.json. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Mere Graph Studio installer background</title>
+    <style>
+      body { position: relative; width: 1320px; height: 880px; margin: 0; overflow: hidden; }
+      img, div { position: absolute; inset: 0; width: 100%; height: 100%; }
+      /* Finder draws the icon names in black or in white. This middle gray suits both. */
+      div { background: #5a7571; mix-blend-mode: multiply; opacity: .6; mask-image: linear-gradient(transparent 34%, rgb(0 0 0 / .5) 52%, #000 66%, #000 74%, rgb(0 0 0 / .6) 88%, transparent); }
+    </style>
+  </head>
+  <body><img src="valley.webp" alt="" /><div></div></body>
+</html>

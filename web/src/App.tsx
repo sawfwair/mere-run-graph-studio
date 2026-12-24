@@ -42,6 +42,7 @@ import { currentModelId, EMPTY_GUIDE, isInstalled, modelTitle, parseModelGuide, 
 import { parseUnreadPlaces, type UnreadPlace } from './model-places';
 import { buildModelVariants, executorsWithModel, missingModels, parseInstalledModels, parseInstalledModelsByExecutor, parseLocalModelInventory } from './models';
 import { CloudLanding } from './components/CloudLanding';
+import appIcon from './assets/app-icon.webp';
 import { CommandPalette, type PaletteGroup } from './components/CommandPalette';
 import { DiagnosticsDrawer } from './components/DiagnosticsDrawer';
 import { DesktopSetup } from './components/DesktopSetup';
@@ -2416,7 +2417,7 @@ function CloudApp() {
   if (!inStudio) return <CloudLanding />;
   if (session === 'loading') return <main className="cloud-gate"><span /><strong>Checking your sign-in session</strong></main>;
   if (session === 'guest') {
-    return <main className="cloud-gate"><div><Workflow size={24} /><h1>Graph Studio</h1><p>Sign in with Mere World to open your projects and run workflows on connected machines.</p><a className="cloud-button large" href={`/auth/start?return_to=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Sign in <ArrowRight size={17} /></a></div></main>;
+    return <main className="cloud-gate"><div><img src={appIcon} width={72} height={72} alt="" /><h1>Graph Studio</h1><p>Sign in with Mere World to open your projects and run workflows on connected machines.</p><a className="cloud-button large" href={`/auth/start?return_to=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Sign in <ArrowRight size={17} /></a></div></main>;
   }
   return <ReactFlowProvider><Workspace runtime={runtime} onSignOut={() => window.location.assign('/auth/logout')} /></ReactFlowProvider>;
 }
