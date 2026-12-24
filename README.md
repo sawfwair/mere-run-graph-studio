@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="web/public/brand/lockup-dark.svg" />
+  <img src="web/public/brand/lockup.svg" width="380" alt="mere.run Graph Studio" />
+</picture>
+
 # Mere Graph Studio
 
 [![Check](https://github.com/sawfwair/mere-run-graph-studio/actions/workflows/check.yml/badge.svg)](https://github.com/sawfwair/mere-run-graph-studio/actions/workflows/check.yml)
@@ -9,7 +14,7 @@ over SSH, or through Relay; Studio never invents a second execution contract.
 The project is pre-1.0 and under active development. Workflow contracts are
 versioned, but UI and integration details may still change between releases.
 
-![Mere Graph Studio workflow canvas](web/public/graph-studio-og.png)
+![A green Graph Studio appliance connected by a glowing cable to a cream mere.run appliance](web/public/graph-studio-og.jpg)
 
 ## What works
 

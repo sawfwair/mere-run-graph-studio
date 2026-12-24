@@ -35,6 +35,8 @@ import { WorkflowNode, type WorkflowFlowNode } from './WorkflowNode';
 import { useAppearance } from '../theme';
 import type { StudioMode } from '../ui';
 import type { CatalogEntry, JsonValue } from '../types';
+import cableLine from '../assets/cable-line.webp';
+import counter from '../assets/counter.webp';
 
 const SHOWCASE_CATALOG: CatalogEntry[] = [
   {
@@ -396,6 +398,10 @@ export function CloudLanding(): ReactElement {
           <h2>How a run works</h2>
           <p>Keep the workflow, input values, and editor settings in separate documents. Editor settings control the layout without changing execution.</p>
         </header>
+        <img
+          className="cloud-line" src={cableLine} width={1680} height={560} loading="lazy"
+          alt="Three yellow cable cars on one glowing cable. The first carries a page and a pencil, the second a painting, and the third a film projector."
+        />
         <div className="cloud-steps-grid">
           {STEPS.map((step, index) => (
             <article className="cloud-step" key={step.title}>
@@ -434,7 +440,11 @@ export function CloudLanding(): ReactElement {
         </article>
       </section>
 
-      <section className="cloud-cta">
+      <section className="cloud-cta dark">
+        <img
+          src={counter} width={1600} height={844} loading="lazy"
+          alt="A green Graph Studio appliance connected by a glowing cable to a cream mere.run appliance, on a diner counter at night."
+        />
         <h2>Choose where to build your workflow</h2>
         <div className="cloud-hero-actions">
           <a className="cloud-button large" href="/auth/start?return_to=%2Fapp">Open Graph Studio <ArrowRight size={17} /></a>
