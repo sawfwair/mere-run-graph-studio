@@ -2,7 +2,7 @@
 
 Notable changes to Mere Graph Studio, newest first.
 
-## 0.4.0 - Unreleased
+## 0.4.0 - 2026-12-26
 
 ### New look
 
@@ -43,8 +43,7 @@ Notable changes to Mere Graph Studio, newest first.
 ### Run
 
 - Each step shows its stage, step count, and time left while it runs. This needs
-  a `mere.run` release later than 1.0.0. With older versions, runs look as they
-  did before.
+  `mere.run` 1.1.0 or later. With older versions, runs look as they did before.
 - When a run fails, Studio names the step and the reason.
 - In the App view, one click adds the suggested form fields and results. You can
   download the results.
