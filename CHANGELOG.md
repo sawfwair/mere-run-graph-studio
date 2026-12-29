@@ -2,7 +2,7 @@
 
 Notable changes to Mere Graph Studio, newest first.
 
-## 0.4.0 - 2026-12-26
+## 0.4.0 - 2026-12-28
 
 ### New look
 
