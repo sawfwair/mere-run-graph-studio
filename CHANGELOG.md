@@ -2,7 +2,7 @@
 
 Notable changes to Mere Graph Studio, newest first.
 
-## Unreleased
+## 0.4.1 - 2026-12-30
 
 - **Desktop settings** opens over the editor. When you close it, your workflow,
   the open tab, and your undo history are as you left them. Before, a saved
