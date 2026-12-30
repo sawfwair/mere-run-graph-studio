@@ -82,18 +82,20 @@ standard run directory instead of creating a parallel run format.
 - native project persistence, CLI orchestration, run lifecycle, cancellation,
   artifact confinement, retry, resume, and remote inspection;
 - pull-request compilation on macOS, Windows, and Linux;
-- tag-driven draft releases with optional Developer ID notarization and Windows
-  Authenticode signing;
+- tag-driven draft releases with optional Windows Authenticode signing;
+- a public Apple Silicon download, signed with Developer ID and notarized;
+- signed Sparkle updates on Apple Silicon, tested by updating 0.3.6 to 0.4.0 from
+  the live feed;
 - one-file project import and export;
 
 Remaining distribution work:
 
-- install signing credentials in repository secrets and execute the first
-  notarized and Authenticode-signed release;
+- add a Windows signing certificate to the repository secrets and build the first
+  Authenticode-signed installer;
 - execute real-machine acceptance on Windows and Linux against compatible
-  local or remote `mere.run` clients;
-- qualify a signed two-version Sparkle upgrade on Apple Silicon and extend the
-  signed update channel to Intel after an Intel public DMG is available.
+  local or remote `mere.run` clients, then publish those installers;
+- publish a signed and notarized Intel DMG, then extend the signed update channel
+  to Intel.
 
 Exact exported-bundle reuse across local, SSH, and Relay is a `mere.run`
 runtime contract and is tested there. Studio consumes that contract instead of
