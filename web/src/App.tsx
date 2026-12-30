@@ -46,7 +46,7 @@ import appIcon from './assets/app-icon.webp';
 import { CommandPalette, type PaletteGroup } from './components/CommandPalette';
 import { DiagnosticsDrawer } from './components/DiagnosticsDrawer';
 import { DesktopSetup } from './components/DesktopSetup';
-import { DesktopTools } from './components/DesktopTools';
+import { DesktopTools, type SetupRuntime } from './components/DesktopTools';
 import { CanvasMenu } from './components/CanvasMenu';
 import { GraphCanvas, type CanvasMenuRequest, type CanvasPosition } from './components/GraphCanvas';
 import { HelpOverlay } from './components/HelpOverlay';
@@ -114,6 +114,8 @@ import { foundModelFixes, readinessIssues, runBlockers, withFixes, type Readines
 import { shortcutCommand, shortcutView, type ShortcutCommand } from './shortcuts';
 import { buildStarter, type StarterGoal } from './starters';
 import { useDocumentGuard } from './use-document-guard';
+import { dialogOpen } from './use-modal-dialog';
+import { useRecheckPlaces } from './use-recheck-places';
 import { useToasts, type PushToast } from './use-toasts';
 import { useCanvasRun } from './use-canvas-run';
 import { useModelInstalls, type ModelInstalls } from './use-model-installs';
@@ -369,8 +371,10 @@ function InstallSheet({ installs, guide, unreadPlaces, onCheckModels, runsNext, 
     title={modelTitle(guide, installs.sheet.model)} profile={guide.profiles.get(currentModelId(guide, installs.sheet.model))} scope={scope === 'cloud' ? 'cloud' : 'local'} onConfirm={installs.confirm} />;
 }
 
-export function Workspace({ runtime, onOpenSettings, onSignOut }: {
+export function Workspace({ runtime, settingsVisits, onOpenSettings, onSignOut }: {
   runtime: StudioRuntime;
+  /** Changes when Settings closes, to load whatever was installed or chosen there. */
+  settingsVisits?: number;
   onOpenSettings?: () => void;
   onSignOut?: () => void;
 }): ReactElement {
@@ -478,7 +482,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   // Set when a run is waiting for its model to finish installing.
   const [runWhenInstalled, setRunWhenInstalled] = useState(false);
   const afterInstall = useRef<(installed: string[], changed?: WorkflowGraph) => void>(() => {});
-  const afterRecheck = useRef<(installed: string[], model: string) => void>(() => {});
+  const afterRecheck = useRef<(installed: string[], model: string, unasked: boolean) => void>(() => {});
   const [preflightDocument, setPreflightDocument] = useState<CommandDocument<JsonValue> | null>(null);
   const [preflightComparisons, setPreflightComparisons] = useState<{
     executor: string;
@@ -599,7 +603,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
       // Run history is optional at startup; explicit refresh surfaces errors.
     });
     return () => { live = false; };
-  }, [runtime]);
+  }, [runtime, settingsVisits]);
 
   /** Reads what is installed here, or null when it can't. */
   const readInstalledModels = useCallback(async (): Promise<string[] | null> => {
@@ -627,12 +631,18 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   const installs = useModelInstalls({ runtime, enabled: canInstallModels, titleFor, onInstalled: refreshInstalledModels, pushToast });
   const beginInstall = installs.begin;
 
+  const environmentLoads = useRef(0);
   const fetchEnvironment = useCallback((options?: { quiet?: boolean }) => {
+    environmentLoads.current += 1;
+    const load = environmentLoads.current;
+    // An answer from before the tools changed must not replace a newer one.
+    const outdated = () => load !== environmentLoads.current;
     return Promise.all([
       runtime.catalog(), runtime.executors(), runtime.templates(),
       readModelInventory(runtime), readModelGuide(runtime),
     ])
       .then(([catalogDocument, executorDocument, templateDocument, modelDocument, modelGuide]) => {
+        if (outdated()) return;
         const cloud = runtime.executionScope === 'cloud';
         setGuide(modelGuide);
         setCatalog(commandPayload(catalogDocument)?.nodes ?? []);
@@ -649,6 +659,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
         if (catalogDocument.exit_code !== 0 && !options?.quiet) showError('Catalog unavailable', catalogDocument.stderr);
       })
       .catch((error: unknown) => {
+        if (outdated()) return;
         setHealth('error');
         if (!options?.quiet) showError('CLI unavailable', error);
       });
@@ -660,7 +671,8 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   }, [fetchEnvironment]);
 
   // Health starts as 'connecting', so the first load only needs the fetch.
-  useEffect(() => { void fetchEnvironment(); }, [fetchEnvironment]);
+  // Later loads leave the open workflow as it is until the answer arrives.
+  useEffect(() => { void fetchEnvironment(); }, [fetchEnvironment, settingsVisits]);
 
   useEffect(() => {
     if (executor === 'local') return undefined;
@@ -1454,12 +1466,16 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     return fixed;
   };
 
+  const { reviewing } = installs;
   // Looking again takes a moment, so this acts on the workflow and review as they are by then.
   useEffect(() => {
-    afterRecheck.current = (installed, model) => {
-      if (installs.sheet?.model !== model) return;
-      const found = isInstalled(guide, model, installed) ? []
+    afterRecheck.current = (installed, model, unasked) => {
+      if (reviewing !== model) return;
+      const here = isInstalled(guide, model, installed);
+      const found = here ? []
         : foundModelFixes(graph, withSuggestedModels(engineCatalog, installed, guide, modelPreferences), model, guide);
+      // A look nobody asked for leaves the review alone unless it turned something up.
+      if (unasked && !here && !found.length) return;
       const changed = found.length ? applyFixes(found) : graph;
       if (runWhenInstalled) afterInstall.current(installed, changed);
       else if (found.length) installs.close();
@@ -1467,11 +1483,12 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
     };
   });
   /** Looks again while a download is under review, and uses a model that turns up instead. */
-  const recheckForInstall = async () => {
-    const model = installs.sheet?.model;
+  const recheckForInstall = async (unasked = false) => {
+    const known = reviewing !== null && isInstalled(guide, reviewing, installedOnTarget);
     const installed = await readInstalledModels();
-    if (installed && model) afterRecheck.current(installed, model);
+    if (installed && reviewing && !(unasked && known)) afterRecheck.current(installed, reviewing, unasked);
   };
+  useRecheckPlaces(unreadPlaces, () => recheckForInstall(true));
 
   const showIssue = (issue: ReadinessIssue) => {
     if (issue.fix) applyFixes([issue]);
@@ -1870,7 +1887,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   useEffect(() => { latestKeys.current = { actions: keyActions, mode, view }; });
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if (window.document.querySelector('dialog[open]')) return;
+      if (dialogOpen()) return;
       const { actions, mode: currentMode, view: currentView } = latestKeys.current;
       if (!handleCommandShortcut(event, currentView, actions)) handleViewShortcut(event, currentMode, actions);
     };
@@ -1922,6 +1939,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   const library = (
     <Library
       catalog={catalog}
+      loading={health === 'connecting'}
       graph={graph}
       templates={templates}
       presets={presets}
@@ -2055,7 +2073,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
               onCancel={canvas.cancel} onReconnect={canvas.reconnect}
               onDetails={showCanvasRun} />
             <div className="canvas-context">
-              {!graph.nodes.length ? <span /> : <ReadinessChip issues={issues} onSelect={showIssue} />}
+              {!graph.nodes.length ? <span /> : <ReadinessChip issues={catalog.length ? issues : null} health={health} onSelect={showIssue} />}
               <div className="canvas-context-actions">
                 <CanvasFocusToggle mode={mode} focusCanvas={focusCanvas} onToggle={() => setFocusCanvas((current) => !current)} />
                 <button className="canvas-add" onClick={() => openPalette('nodes')}><Plus size={14} /> Add node</button>
@@ -2327,7 +2345,7 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
         onPreferModel={preferModel} onRemix={() => remixExample(example)} onClose={() => setExample(null)} /> : null}
       <InstallSheet
         {...{ installs, guide, unreadPlaces }}
-        onCheckModels={recheckForInstall}
+        onCheckModels={() => recheckForInstall()}
         runsNext={runWhenInstalled}
         scope={runtime.executionScope}
         onClose={closeInstall}
@@ -2358,18 +2376,30 @@ export function Workspace({ runtime, onOpenSettings, onSignOut }: {
   );
 }
 
-function NativeApp() {
-  const runtime = useMemo(() => new NativeRuntime(), []);
+type DesktopRuntime = StudioRuntime & SetupRuntime & Pick<NativeRuntime, 'status' | 'configure'>;
+
+/** First-run setup, then the editor, with Settings opening over it. */
+export function DesktopApp({ runtime }: { runtime: DesktopRuntime }): ReactElement {
   const [status, setStatus] = useState<DesktopStatus | null>(null);
+  // The editor stays mounted behind Settings, so the workflow, its undo history, and
+  // its runs stay put. `visits` counts the times Settings has closed over it.
+  const [editor, setEditor] = useState<{ folder: string; visits: number } | null>(null);
   const [settings, setSettings] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const showEditor = useCallback((next: DesktopStatus) => {
+    if (!next.onboarding_complete || !next.mere_run.available) return;
+    setError(null);
+    setSettings(false);
+    setEditor((current) => ({ folder: next.workspace, visits: current ? current.visits + 1 : 0 }));
+  }, []);
+
   useEffect(() => {
     void runtime.status()
-      .then(setStatus)
+      .then((found) => { setStatus(found); showEditor(found); })
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
-  }, [runtime]);
+  }, [runtime, showEditor]);
 
   const saveConfiguration = async (configuration: DesktopConfiguration) => {
     setSaving(true);
@@ -2377,7 +2407,7 @@ function NativeApp() {
     try {
       const next = await runtime.configure(configuration);
       setStatus(next);
-      setSettings(false);
+      showEditor(next);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -2388,18 +2418,33 @@ function NativeApp() {
   if (!status) {
     return <main className="desktop-setup"><div className="setup-loading"><span /><strong>{error ?? 'Starting Graph Studio'}</strong></div></main>;
   }
-  if (settings || !status.onboarding_complete || !status.mere_run.available) {
-    return <DesktopSetup
-      status={status}
-      tools={<DesktopTools runtime={runtime} status={status} onStatus={setStatus} />}
-      settings={settings || status.onboarding_complete}
-      saving={saving}
-      error={error}
-      onSave={(configuration) => void saveConfiguration(configuration)}
-      onCancel={status.onboarding_complete && status.mere_run.available ? () => { setError(null); setSettings(false); } : undefined}
-    />;
-  }
-  return <ReactFlowProvider><Workspace runtime={runtime} onOpenSettings={() => setSettings(true)} /></ReactFlowProvider>;
+  return <>
+    {editor ? (
+      <ReactFlowProvider key={editor.folder}>
+        <Workspace runtime={runtime} settingsVisits={editor.visits} onOpenSettings={() => setSettings(true)} />
+      </ReactFlowProvider>
+    ) : null}
+    {settings || !editor ? (
+      <DesktopSetup
+        status={status}
+        tools={<DesktopTools runtime={runtime} status={status} onStatus={(next) => {
+          setStatus(next);
+          if (!editor) showEditor(next);
+        }} />}
+        settings={settings || status.onboarding_complete}
+        overlay={editor !== null}
+        saving={saving}
+        error={error}
+        onSave={(configuration) => void saveConfiguration(configuration)}
+        onCancel={editor && status.mere_run.available ? () => showEditor(status) : undefined}
+      />
+    ) : null}
+  </>;
+}
+
+function NativeApp() {
+  const runtime = useMemo(() => new NativeRuntime(), []);
+  return <DesktopApp runtime={runtime} />;
 }
 
 function CloudApp() {

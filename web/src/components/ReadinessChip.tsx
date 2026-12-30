@@ -5,12 +5,17 @@ import type { ReadinessIssue } from '../readiness';
 import { MenuList } from './Menu';
 
 /** The next thing to do before this workflow can run, one click from doing it. */
-export function ReadinessChip({ issues, onSelect }: {
-  issues: ReadinessIssue[];
+export function ReadinessChip({ issues, health, onSelect }: {
+  /** Null until the runtime has said what each node needs. */
+  issues: ReadinessIssue[] | null;
+  health: 'connecting' | 'ready' | 'error';
   onSelect: (issue: ReadinessIssue) => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
+  if (!issues) {
+    return <span className="readiness" role="status">{health === 'connecting' ? 'Checking this workflow' : 'Connect to mere.run to check this workflow'}</span>;
+  }
   const [first] = issues;
   if (!first) return <span className="readiness ready" role="status"><CheckCircle2 size={14} /> Ready to run</span>;
 

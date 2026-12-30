@@ -18,6 +18,8 @@ interface InstallSheet {
 export interface ModelInstalls {
   /** The model under review, or null while the sheet is closed. */
   sheet: InstallSheet | null;
+  /** The model in the sheet while its download hasn't started, else null. */
+  reviewing: string | null;
   begin: (model: string) => void;
   confirm: (options: InstallOptions) => void;
   close: () => void;
@@ -99,5 +101,6 @@ export function useModelInstalls({ runtime, enabled, titleFor, onInstalled, push
       .finally(finish);
   }, [model, onInstalled, pushToast, runtime, titleFor, update]);
 
-  return { sheet, begin, confirm, close, pulling };
+  const reviewing = sheet && !sheet.pull && !sheet.starting ? sheet.model : null;
+  return { sheet, reviewing, begin, confirm, close, pulling };
 }

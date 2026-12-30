@@ -319,8 +319,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .setup-loading { display: flex; align-items: center; gap: 12px; color: var(--soft); font-size: var(--text-md); }
 .setup-loading span { width: 11px; height: 11px; border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin 700ms linear infinite; }
 
+dialog.settings-dialog { width: min(820px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 48px); overflow: auto; overscroll-behavior: contain; }
+.settings-dialog .setup-card { width: auto; border: 0; border-radius: 0; box-shadow: none; }
+
 @media (max-width: 680px) {
   .desktop-setup { padding: 0; place-items: stretch; }
+  dialog.settings-dialog { width: 100vw; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
   .setup-card { width: 100%; min-height: 100%; border: 0; border-radius: 0; }
   .setup-heading { grid-template-columns: auto minmax(0, 1fr) auto; padding: 24px 20px 22px; }
   .setup-field { padding: 16px 20px; }

@@ -13,6 +13,7 @@
 - `RunsView`: run history, node evidence, and artifacts.
 - `ProgramView`, `PrepareView`: advanced compiler and preflight surfaces.
 - `DesktopSetup`, `DesktopTools`, `CloudLanding`: environment-specific entry surfaces.
+  `DesktopSetup` is a page on first run and a dialog over the editor afterward.
 
 Components receive typed values and callbacks. They do not fetch, invoke Tauri,
 parse JSON, persist documents, or invent graph semantics. Keep state local only

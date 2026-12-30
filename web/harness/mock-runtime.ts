@@ -17,6 +17,8 @@ const LOCKED_DRIVES = [
   { path: '/Volumes/Studio Drive/models/video', problem: 'denied' },
   { path: '/Volumes/Archive/models', problem: 'denied' },
 ];
+// Drives behind a macOS message nobody has answered yet.
+const ASKING_DRIVES = LOCKED_DRIVES.map(({ path }) => ({ path, problem: 'unresponsive' }));
 
 // One node from a plugin, so provider badges and picture-only inputs are covered.
 const PLUGIN_NODES: CatalogEntry[] = [
@@ -36,8 +38,8 @@ function modelInventory(installed: readonly string[], unread: { path: string; pr
   } };
 }
 
-export function createMockRuntime(example = false, templates = false, controls = false, local = false, noModels = false, lockedDrives = false): StudioRuntime {
-  let drivesLocked = lockedDrives;
+export function createMockRuntime(example = false, templates = false, controls = false, local = false, noModels = false, lockedDrives: 'denied' | 'asking' | null = null): StudioRuntime {
+  let drivesLocked = lockedDrives !== null;
   let looks = 0;
   const mock: StudioRuntime = {
     executionScope: local ? 'local' as const : 'cloud' as const,
@@ -47,7 +49,7 @@ export function createMockRuntime(example = false, templates = false, controls =
     models: async () => {
       looks += 1;
       if (lockedDrives && looks > 1) await new Promise((resolve) => { setTimeout(resolve, 400); }); // drives take a moment
-      const unread = drivesLocked ? LOCKED_DRIVES : [];
+      const unread = !drivesLocked ? [] : lockedDrives === 'asking' ? ASKING_DRIVES : LOCKED_DRIVES;
       const document = ok(modelInventory(noModels || drivesLocked ? [] : INSTALLED_MODELS, unread));
       drivesLocked = false;
       return document;

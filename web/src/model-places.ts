@@ -10,6 +10,13 @@ export interface UnreadPlace {
   problem: 'denied' | 'unresponsive';
 }
 
+/**
+ * How long to wait before each look at a place that hasn't responded, in
+ * milliseconds. It gives up after about two minutes, because every look starts
+ * mere.run and a drive can stay asleep all day.
+ */
+export const NEXT_LOOKS: readonly number[] = [2_000, 3_000, 5_000, 10_000, 20_000, 40_000, 40_000];
+
 const isObject = (value: JsonValue | undefined): value is JsonObject =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 

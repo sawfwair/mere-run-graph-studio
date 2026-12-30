@@ -1,5 +1,7 @@
-import { useEffect, useRef, type ReactElement, type ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { X } from 'lucide-react';
+
+import { useModalDialog } from '../use-modal-dialog';
 
 /**
  * A native modal that is open for as long as it is mounted, so a parent shows it
@@ -13,15 +15,7 @@ export function ModalDialog({ title, closeLabel, wide = false, className, onClos
   onClose: () => void;
   children: ReactNode;
 }): ReactElement {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog?.open) dialog?.showModal();
-    // Opening moves focus to the first control, the close button; start on the useful one.
-    dialog?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
-    return () => dialog?.close();
-  }, []);
-
+  const ref = useModalDialog();
   return (
     <dialog
       ref={ref}

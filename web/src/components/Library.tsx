@@ -30,6 +30,7 @@ import { NetworkBadge } from './NetworkBadge';
 
 interface LibraryProps {
   catalog: CatalogEntry[];
+  loading: boolean;
   graph: WorkflowGraph;
   templates: TemplateEntry[];
   presets: SavedPreset[];
@@ -99,8 +100,13 @@ function searchVisible(collapsed: boolean, tab: LibraryTab): boolean {
   return !collapsed && tab === 'nodes';
 }
 
+function NoCatalog({ loading }: { loading: boolean }) {
+  return <div className="empty-state"><Cpu size={18} /> {loading ? 'Loading nodes' : 'Catalog unavailable'}</div>;
+}
+
 export function Library({
   catalog,
+  loading,
   graph,
   templates,
   presets,
@@ -268,7 +274,7 @@ export function Library({
                   </section>
                 );
               })}
-            {!catalog.length ? <div className="empty-state"><Cpu size={18} /> Catalog unavailable</div> : null}
+            {!catalog.length ? <NoCatalog loading={loading} /> : null}
             {catalog.length && ![...groups.entries()].some(([category, entries]) => entries.length && (categoryFilter === 'all' || categoryFilter === category)) ? (
               <div className="empty-state">No matching nodes. Try another search or category.</div>
             ) : null}

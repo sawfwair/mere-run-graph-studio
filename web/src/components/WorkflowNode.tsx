@@ -381,12 +381,15 @@ function InputPort({ field, value, mode }: { field: CatalogField; value: Workflo
   </div>;
 }
 
-function NodePorts({ inputs, outputs, value, mode }: {
+function NodePorts({ entry, inputs, outputs, value, mode }: {
+  entry: CatalogEntry | undefined;
   inputs: CatalogField[];
   outputs: CatalogField[];
   value: WorkflowNodeValue;
   mode: StudioMode;
 }) {
+  // Without a catalog entry, what this node connects to isn't known yet.
+  if (!entry) return null;
   return <div className="workflow-node-ports">
     <div className="port-column inputs">
       <div className="port-column-heading">Inputs <span>{inputs.length}</span></div>
@@ -511,7 +514,7 @@ function WorkflowNodeView({ data, selected }: NodeProps<WorkflowFlowNode>) {
         <span className="node-ordinal" title={`Node ${ordinal}`}><span>Node</span>{String(ordinal).padStart(2, '0')}</span>
       </header>
       <NodeBody data={data} category={category} />
-      <NodePorts inputs={inputs} outputs={outputs} value={value} mode={mode} />
+      <NodePorts entry={entry} inputs={inputs} outputs={outputs} value={value} mode={mode} />
       {hiddenInputCount ? <div className="node-hidden-inputs">{hiddenInputsLabel(hiddenInputCount)}</div> : null}
       <NodeSummaries value={value} entry={entry} mode={mode} />
       <NodeFooter entry={entry} value={value} mode={mode} />
