@@ -16,6 +16,7 @@ export async function verifyEditing(page, base, outDir, part) {
   const node = (/** @type {string} */ id) => page.locator(`.react-flow__node[data-id="${id}"]`);
   const header = (/** @type {string} */ id) => node(id).locator('.workflow-node-header');
   const port = (/** @type {string} */ id, /** @type {string} */ name) => node(id).locator(`.react-flow__handle[data-handleid="${name}"]`);
+  const tell = (/** @type {string} */ event) => page.evaluate((name) => { window.dispatchEvent(new Event(name)); }, event);
   const press = (/** @type {string} */ key) => page.keyboard.press(`ControlOrMeta+${key}`);
   const shot = async (/** @type {string} */ name) => {
     await page.waitForTimeout(300); // let menus and dialogs finish appearing
@@ -196,15 +197,17 @@ export async function verifyEditing(page, base, outDir, part) {
     // Coming back from System Settings, or answering the macOS message, is enough.
     await begin('locked');
     await note.waitFor();
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await tell('focus');
     await expectCount(note, 0, 'Drive note after coming back to the window');
     await begin('asking');
-    await note.getByText('answer any macOS message', { exact: false }).waitFor();
+    await note.getByText('Make sure the drive is connected', { exact: false }).waitFor();
+    await tell('harness:drives-answered');
     await button('Generate').waitFor();
     await expectCount(note, 0, 'Drive note after the macOS message was answered');
     await begin('asking');
     await button('Get model and generate').click();
     await review.waitFor();
+    await tell('harness:drives-answered');
     await page.getByText('Using FLUX 3 Klein').waitFor();
     await expectCount(review, 0, 'Download review after the drive answered by itself');
     console.log('✓ missing models are reviewed before downloading, and unreadable drives are named');
@@ -221,6 +224,7 @@ export async function verifyEditing(page, base, outDir, part) {
     await page.getByText('Checking this workflow').waitFor();
     await page.getByText('Loading nodes').waitFor();
     await shot('desktop-loading');
+    await tell('harness:catalog');
     await port('render', 'prompt').waitFor();
     const before = await nodes.count();
     await header('render').click();

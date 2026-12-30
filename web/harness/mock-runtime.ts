@@ -41,6 +41,8 @@ function modelInventory(installed: readonly string[], unread: { path: string; pr
 export function createMockRuntime(example = false, templates = false, controls = false, local = false, noModels = false, lockedDrives: 'denied' | 'asking' | null = null): StudioRuntime {
   let drivesLocked = lockedDrives !== null;
   let looks = 0;
+  // The macOS message stays unanswered until the check says so, however slow the computer is.
+  if (lockedDrives === 'asking') window.addEventListener('harness:drives-answered', () => { drivesLocked = false; }, { once: true });
   const mock: StudioRuntime = {
     executionScope: local ? 'local' as const : 'cloud' as const,
     catalog: async () => ok({ nodes: [...HARNESS_CATALOG, ...(controls ? CHOICE_CATALOG.filter((entry) => !HARNESS_CATALOG.some((known) => known.kind === entry.kind)) : [])] }),
@@ -51,7 +53,7 @@ export function createMockRuntime(example = false, templates = false, controls =
       if (lockedDrives && looks > 1) await new Promise((resolve) => { setTimeout(resolve, 400); }); // drives take a moment
       const unread = !drivesLocked ? [] : lockedDrives === 'asking' ? ASKING_DRIVES : LOCKED_DRIVES;
       const document = ok(modelInventory(noModels || drivesLocked ? [] : INSTALLED_MODELS, unread));
-      drivesLocked = false;
+      if (lockedDrives === 'denied') drivesLocked = false;
       return document;
     },
     modelCapabilities: async () => ok(ENGINE_CAPABILITIES),

@@ -69,13 +69,22 @@ const setupStatus: DesktopStatus = params.get('setup') === 'missing'
       workflow_tools: { path: null, available: false, version: null, error: null } }
   : desktopStatus;
 
+let catalogLoads = 0;
 const desktopRuntime = {
   ...timeline,
   ...desktopTools,
   status: async () => setupStatus,
   configure: async ({ workspace, onboarding_complete }: DesktopConfiguration) => ({ ...desktopStatus, workspace, onboarding_complete }),
   catalog: async () => {
-    if (params.get('desktop') === 'slow') await new Promise((resolve) => { setTimeout(resolve, 1500); });
+    catalogLoads += 1;
+    if (params.get('desktop') === 'slow') {
+      // The first answer waits for the check, and later ones take a moment.
+      const first = catalogLoads === 1;
+      await new Promise((resolve) => {
+        if (first) window.addEventListener('harness:catalog', resolve, { once: true });
+        else setTimeout(resolve, 1500);
+      });
+    }
     return timeline.catalog();
   },
 };
