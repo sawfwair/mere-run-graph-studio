@@ -14,8 +14,8 @@ updates:
     patterns: ["*"]
     multi-ecosystem-group: app-dependencies
     ignore:
-      # @cloudflare/vitest-pool-workers (the Worker test pool) peers on
-      # vitest ^4. Take vitest majors only once a pool release supports them.
+      # Take vitest majors only once @cloudflare/vitest-plugin (the Worker test
+      # pool) supports them. Version 1.13 supports vitest 4 and 5.
       - dependency-name: "vitest"
         update-types: ["version-update:semver-major"]
       - dependency-name: "@vitest/*"

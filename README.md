@@ -11,6 +11,9 @@ Mere Graph Studio is the optional visual authoring and operations app for
 portable `mere.run` workflow graphs. The same graph document runs locally,
 over SSH, or through Relay; Studio never invents a second execution contract.
 
+**[Download for Apple Silicon Macs](https://mere.run/releases/graph-studio/MereGraphStudio-arm64.dmg)**
+| [Install notes](#install-and-run) | [What's new](CHANGELOG.md)
+
 The project is pre-1.0 and under active development. Workflow contracts are
 versioned, but UI and integration details may still change between releases.
 
@@ -91,6 +94,16 @@ versioned, but UI and integration details may still change between releases.
 
 ## Install and run
 
+**[Download Graph Studio for Apple Silicon Macs](https://mere.run/releases/graph-studio/MereGraphStudio-arm64.dmg)**
+
+The Mac app is signed, notarized by Apple, and updates itself. It needs macOS 13
+or later. To run workflows on the same Mac, also install
+[`mere.run`](https://mere.run/releases), which needs macOS 15 or later. See
+[what's new](CHANGELOG.md) in the latest version.
+
+There's no public download for Intel Macs, Windows, or Linux yet. On those
+systems, [build Graph Studio from source](#package-and-release).
+
 Graph Studio is a Tauri 2 desktop app for macOS, Windows, and Linux. The app
 bundles the React editor and its Rust orchestration host, so it does not require
 Python, Node.js, or a browser at runtime.
@@ -105,6 +118,8 @@ On first launch, Studio asks for:
 
 The selected paths are stored in the platform application-data directory, not
 in graph documents. They can be changed later from Desktop settings.
+
+The source builds these packages:
 
 | Platform | Native packages |
 | --- | --- |
@@ -212,9 +227,10 @@ pnpm desktop:build
 
 Tagged `graph-studio-v*` commits run the release matrix for macOS Apple Silicon,
 macOS Intel, Windows x64, and Linux x64, then attach installers to a draft GitHub
-release. macOS signing/notarization and Windows Authenticode signing activate
-when their documented repository secrets are present; unsigned Apple Silicon
-CI builds use an ad-hoc signature.
+release. The macOS drafts have only an ad-hoc signature, and Windows drafts are
+signed only when the repository has a signing certificate. The public Mac
+download is signed and notarized separately; see
+[Desktop distribution](docs/distribution.md#macos-signing-and-notarization).
 
 Release checksums are produced by the repository's Node-based release utility,
 which runs on the same Node toolchain already required for the frontend build.
