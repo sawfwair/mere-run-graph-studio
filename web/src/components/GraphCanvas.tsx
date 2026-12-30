@@ -56,6 +56,7 @@ import {
 import { panIntoView, uncovered, viewShowing } from '../placement';
 import { bestPort, type LooseWire } from '../connections';
 import { portTypeKey, type StudioMode } from '../ui';
+import { dialogOpen } from '../use-modal-dialog';
 import { useAppearance } from '../theme';
 import type { NodeRunPreview, NodeRunPreviewItem } from '../run-preview';
 import type { NodeExecutionState } from '../canvas-execution';
@@ -908,6 +909,7 @@ export function GraphCanvas({
     let unlisten: (() => void) | undefined;
     const currentWindow = getCurrentWindow();
     void currentWindow.onDragDropEvent(({ payload }) => {
+      if (dialogOpen()) return;
       void (async () => {
       if (!live) return;
       if (payload.type === 'leave') {
@@ -977,6 +979,7 @@ export function GraphCanvas({
       onNodeContextMenu={(event, node) => openMenu(event, node.id)}
       onSelectionContextMenu={(event, selected) => openMenu(event, selected[0]?.id ?? null)}
       onPaneContextMenu={(event) => openMenu(event, null)}
+      onBeforeDelete={async () => !dialogOpen()}
       onDelete={({ nodes: deletedNodes, edges: deletedEdges }) => onDeleteElements(deleteRequest(deletedNodes, deletedEdges))}
       onMoveEnd={moveEnd}
       onDragOver={(event) => {

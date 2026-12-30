@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
-import { CheckCircle2, Download, RefreshCw, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react';
 import { arrayValue, booleanValue, recordValue, stringValue } from '../decode';
 import type { DesktopStatus, NativeRuntime } from '../runtime';
 import type { JsonObject, JsonValue } from '../types';
 
 interface Plugin { id: string; name: string; installed: boolean; verified: boolean }
-type SetupRuntime = Pick<NativeRuntime, 'plugins' | 'setupPlugin' | 'verifyLocal' | 'discoverTools' | 'openRuntimeDownloads'>;
+export type SetupRuntime = Pick<NativeRuntime, 'plugins' | 'setupPlugin' | 'verifyLocal' | 'discoverTools' | 'openRuntimeDownloads'>;
 
 export function setupPlugins(value: JsonValue): Plugin[] {
   const root = recordValue(value, 'Plugin catalog');
@@ -139,7 +139,7 @@ export function DesktopTools({ runtime, status, onStatus }: { runtime: SetupRunt
   return <section className="desktop-tools" aria-label="Local execution setup">
     <RuntimeStatus status={status} />
     <div className="setup-tool-actions">
-      <button className={`command-button ${ready ? '' : 'primary'}`} disabled={!!busy} onClick={() => void action('Opening downloads', async () => { await runtime.openRuntimeDownloads(); })}><Download size={14} /> {ready ? 'Get a newer version' : 'Get mere.run'}</button>
+      <button className={`command-button ${ready ? '' : 'primary'}`} disabled={!!busy} onClick={() => void action('Opening downloads', async () => { await runtime.openRuntimeDownloads(); })}>{ready ? <><ExternalLink size={14} /> See all versions</> : <><Download size={14} /> Get mere.run</>}</button>
       <button className="command-button" disabled={!!busy} onClick={() => void action('Finding tools', async () => { onStatus(await runtime.discoverTools()); })}><RefreshCw size={14} /> Find tools</button>
       {ready ? <button className="command-button" disabled={!!busy} onClick={() => void action('Running a small test workflow', async () => { setVerification(await runtime.verifyLocal()); })}><ShieldCheck size={14} /> Verify local execution</button> : null}
     </div>

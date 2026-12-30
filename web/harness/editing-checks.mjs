@@ -5,8 +5,9 @@ import { resolve } from 'node:path';
  * @param {import('playwright').Page} page
  * @param {string} base
  * @param {string} outDir
+ * @param {'canvas' | 'desktop' | 'files'} part Which checks to run, so each part can have its own page.
  */
-export async function verifyEditing(page, base, outDir) {
+export async function verifyEditing(page, base, outDir, part) {
   const desktop = { width: 1600, height: 1000 };
   const mobile = { width: 390, height: 844 };
   const nodes = page.locator('.react-flow__node-workflow');
@@ -15,6 +16,7 @@ export async function verifyEditing(page, base, outDir) {
   const node = (/** @type {string} */ id) => page.locator(`.react-flow__node[data-id="${id}"]`);
   const header = (/** @type {string} */ id) => node(id).locator('.workflow-node-header');
   const port = (/** @type {string} */ id, /** @type {string} */ name) => node(id).locator(`.react-flow__handle[data-handleid="${name}"]`);
+  const tell = (/** @type {string} */ event) => page.evaluate((name) => { window.dispatchEvent(new Event(name)); }, event);
   const press = (/** @type {string} */ key) => page.keyboard.press(`ControlOrMeta+${key}`);
   const shot = async (/** @type {string} */ name) => {
     await page.waitForTimeout(300); // let menus and dialogs finish appearing
@@ -192,7 +194,81 @@ export async function verifyEditing(page, base, outDir) {
     await button('Check again').click();
     await button('Generate').waitFor();
     await expectCount(note, 0, 'Drive note after access was allowed');
+    // Coming back from System Settings, or answering the macOS message, is enough.
+    await begin('locked');
+    await note.waitFor();
+    await tell('focus');
+    await expectCount(note, 0, 'Drive note after coming back to the window');
+    await begin('asking');
+    await note.getByText('Make sure the drive is connected', { exact: false }).waitFor();
+    await tell('harness:drives-answered');
+    await button('Generate').waitFor();
+    await expectCount(note, 0, 'Drive note after the macOS message was answered');
+    await begin('asking');
+    await button('Get model and generate').click();
+    await review.waitFor();
+    await tell('harness:drives-answered');
+    await page.getByText('Using FLUX 3 Klein').waitFor();
+    await expectCount(review, 0, 'Download review after the drive answered by itself');
     console.log('✓ missing models are reviewed before downloading, and unreadable drives are named');
+  }
+
+  /** Settings opens over the editor, and closing it leaves everything where it was. */
+  async function verifySettings() {
+    const settings = page.getByRole('dialog', { name: 'Desktop settings' });
+    const openSettings = async () => {
+      await button('Desktop settings').click();
+      await settings.waitFor();
+    };
+    await open('desktop=slow&local=1&live=1&mode=pro&focus=0');
+    await page.getByText('Checking this workflow').waitFor();
+    await page.getByText('Loading nodes').waitFor();
+    await shot('desktop-loading');
+    await tell('harness:catalog');
+    await port('render', 'prompt').waitFor();
+    const before = await nodes.count();
+    await header('render').click();
+    await press('d');
+    await expectCount(nodes, before + 1, 'Nodes after duplicating');
+    const wires = await page.locator('.react-flow__edge').count();
+    await tab('App').click();
+    await openSettings();
+    await shot('settings-over-editor');
+    await page.keyboard.press('Escape');
+    await expectCount(settings, 0, 'Settings after Escape');
+    if (await tab('App').getAttribute('aria-selected') !== 'true') throw Error('Settings changed the open tab');
+    await tab('Canvas').click();
+    await openSettings();
+    await settings.getByRole('button', { name: 'Find tools' }).focus();
+    await page.keyboard.press('Backspace');
+    await press('a');
+    await settings.getByRole('button', { name: 'Save settings' }).click();
+    await expectCount(settings, 0, 'Settings after saving');
+    // The tools load again in the background, so nothing may blink out meanwhile.
+    for (const gone of ['Catalog unavailable', 'Loading nodes', 'Checking this workflow', 'No ports']) {
+      if (await page.getByText(gone).count()) throw Error(`Closing Settings showed “${gone}”`);
+    }
+    await expectCount(nodes, before + 1, 'Nodes after Settings');
+    await expectCount(page.locator('.react-flow__edge'), wires, 'Wires after Settings');
+    await press('z');
+    await expectCount(nodes, before, 'Nodes after undoing an edit from before Settings');
+    await press('Shift+z');
+    await openSettings();
+    await settings.getByRole('textbox', { name: /Workspace folder/ }).fill('/Users/creator/Other');
+    await settings.getByRole('button', { name: 'Save settings' }).click();
+    await expectCount(settings, 0, 'Settings after changing the folder');
+    await port('render', 'prompt').waitFor();
+    await expectCount(nodes, before + 1, 'Unsaved nodes after changing the folder');
+    // A saved workflow has no recovery copy, so it stays only if the editor does.
+    await press('s');
+    await page.locator('dialog[open]').waitFor();
+    await page.keyboard.press('Enter');
+    await expectCount(page.locator('dialog[open]'), 0, 'Save dialog after saving');
+    await openSettings();
+    await settings.getByRole('button', { name: 'Close settings' }).click();
+    await expectCount(settings, 0, 'Settings after closing');
+    await expectCount(nodes, before + 1, 'Saved nodes after Settings');
+    console.log('✓ Settings opens over the editor and keeps the workflow, tab, and undo history');
   }
 
   async function verifyFiles() {
@@ -303,14 +379,10 @@ export async function verifyEditing(page, base, outDir) {
     console.log('✓ the start screen, File menu, and help fit a phone');
   }
 
-  await verifyStart();
-  await verifyAppForm();
-  await verifyClipboard();
-  await verifyKeyboardMove();
-  await verifyWireDrop();
-  await verifyMissingModels();
-  await verifyFiles();
-  await verifyAsk();
-  await verifyGallery();
-  await verifyMobile();
+  const parts = {
+    canvas: [verifyStart, verifyAppForm, verifyClipboard, verifyKeyboardMove, verifyWireDrop],
+    desktop: [verifyMissingModels, verifySettings],
+    files: [verifyFiles, verifyAsk, verifyGallery, verifyMobile],
+  };
+  for (const verify of parts[part]) await verify();
 }

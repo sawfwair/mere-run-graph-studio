@@ -504,13 +504,14 @@ async function verifyWorkspace() {
 /** @param {import('playwright').Page} page */
 async function captureSetup(page) {
   for (const { name, query, width } of [
-    { name: 'desktop-setup', query: 'setup=1', width: 1600 },
-    { name: 'desktop-setup-mobile', query: 'setup=1', width: 390 },
+    { name: 'desktop-settings', query: 'desktop=1', width: 1600 },
+    { name: 'desktop-settings-mobile', query: 'desktop=1', width: 390 },
     { name: 'desktop-setup-missing', query: 'setup=missing', width: 1600 },
     { name: 'desktop-setup-missing-mobile', query: 'setup=missing', width: 390 },
   ]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`${base}/?${query}`, { waitUntil: 'networkidle' });
+    if (query === 'desktop=1') await page.getByRole('button', { name: 'Desktop settings' }).click();
     await page.getByRole('button', { name: 'Find tools' }).waitFor();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
     if (overflow) throw Error(`${name} overflows horizontally`);
@@ -525,7 +526,7 @@ async function captureSetup(page) {
       console.log(`✓ ${name}.png`);
       continue;
     }
-    if (query === 'setup=1') {
+    if (query === 'desktop=1') {
       await page.getByText('Optional plugins').click();
       await page.getByRole('button', { name: 'Review installation' }).last().click();
       await page.getByText('Install signed image compose bundle').waitFor();
@@ -582,7 +583,10 @@ async function captureStates() {
   await captureLanding(page);
 }
 
-await Promise.all([verifyWorkspace(), verifyEditing(await newPage(), base, outDir), captureStates(), verifyText(browser, base), verifyAppearance(browser, base)]);
+/** @param {'canvas' | 'desktop' | 'files'} part */
+const editing = async (part) => verifyEditing(await newPage(), base, outDir, part);
+
+await Promise.all([verifyWorkspace(), editing('canvas'), editing('desktop'), editing('files'), captureStates(), verifyText(browser, base), verifyAppearance(browser, base)]);
 
 if (browserErrors.length) throw new Error(`Browser errors:\n${browserErrors.join('\n')}`);
 

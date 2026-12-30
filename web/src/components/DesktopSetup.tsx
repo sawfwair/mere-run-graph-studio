@@ -4,10 +4,13 @@ import { CheckCircle2, ChevronRight, FolderOpen, HardDrive, TerminalSquare, X } 
 
 import appIcon from '../assets/app-icon.webp';
 import type { DesktopConfiguration, DesktopStatus } from '../runtime';
+import { useModalDialog } from '../use-modal-dialog';
 
 interface DesktopSetupProps {
   status: DesktopStatus;
   settings?: boolean;
+  /** Opens over the editor instead of taking the whole window. */
+  overlay?: boolean;
   saving: boolean;
   error: string | null;
   onSave: (configuration: DesktopConfiguration) => void;
@@ -74,7 +77,25 @@ function SetupFooter({ saving, settings, workspace, mereRun, onSubmit }: {
   );
 }
 
-export function DesktopSetup({ status, settings = false, saving, error, onSave, onCancel, tools }: DesktopSetupProps): ReactElement {
+function SettingsDialog({ onClose, children }: { onClose?: () => void; children: ReactNode }) {
+  const ref = useModalDialog();
+  return (
+    <dialog ref={ref} className="settings-dialog" aria-labelledby="setup-title" onCancel={(event) => {
+      // Escape asks the parent to unmount instead of closing behind its back.
+      event.preventDefault();
+      onClose?.();
+    }}>
+      {children}
+    </dialog>
+  );
+}
+
+function SetupFrame({ overlay, onClose, children }: { overlay: boolean; onClose?: () => void; children: ReactNode }) {
+  if (overlay) return <SettingsDialog onClose={onClose}>{children}</SettingsDialog>;
+  return <main className="desktop-setup">{children}</main>;
+}
+
+export function DesktopSetup({ status, settings = false, overlay = false, saving, error, onSave, onCancel, tools }: DesktopSetupProps): ReactElement {
   const [workspace, setWorkspace] = useState(status.workspace);
   const [mereRun, setMereRun] = useState(status.mere_run.path ?? '');
   const [workflowTools, setWorkflowTools] = useState(status.workflow_tools.path ?? '');
@@ -106,7 +127,7 @@ export function DesktopSetup({ status, settings = false, saving, error, onSave, 
   });
 
   return (
-    <main className="desktop-setup">
+    <SetupFrame overlay={overlay} onClose={onCancel}>
       <section className="setup-card" aria-labelledby="setup-title">
         <SetupHeading status={status} settings={settings} onCancel={onCancel} />
 
@@ -127,6 +148,6 @@ export function DesktopSetup({ status, settings = false, saving, error, onSave, 
         {error ? <div className="setup-error" role="alert">{error}</div> : null}
         <SetupFooter saving={saving} settings={settings} workspace={workspace} mereRun={mereRun} onSubmit={submit} />
       </section>
-    </main>
+    </SetupFrame>
   );
 }
