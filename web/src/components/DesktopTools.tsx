@@ -139,7 +139,7 @@ export function DesktopTools({ runtime, status, onStatus }: { runtime: SetupRunt
   return <section className="desktop-tools" aria-label="Local execution setup">
     <RuntimeStatus status={status} />
     <div className="setup-tool-actions">
-      <button className={`command-button ${ready ? '' : 'primary'}`} disabled={!!busy} onClick={() => void action('Opening downloads', async () => { await runtime.openRuntimeDownloads(); })}>{ready ? <><ExternalLink size={14} /> See all versions</> : <><Download size={14} /> Get mere.run</>}</button>
+      <button className={`command-button ${ready ? '' : 'primary'}`} disabled={!!busy} onClick={() => void action('Opening downloads', async () => { await runtime.openRuntimeDownloads(); })}>{ready ? <><ExternalLink size={14} /> See the latest version</> : <><Download size={14} /> Get mere.run</>}</button>
       <button className="command-button" disabled={!!busy} onClick={() => void action('Finding tools', async () => { onStatus(await runtime.discoverTools()); })}><RefreshCw size={14} /> Find tools</button>
       {ready ? <button className="command-button" disabled={!!busy} onClick={() => void action('Running a small test workflow', async () => { setVerification(await runtime.verifyLocal()); })}><ShieldCheck size={14} /> Verify local execution</button> : null}
     </div>

@@ -10,7 +10,7 @@ Notable changes to Mere Graph Studio, newest first.
   folder, the editor still starts over there and keeps unsaved work.
 - The warning about drives that Graph Studio can't read goes away by itself
   after you allow access or connect the drive. **Check again** is still there.
-- In **Desktop settings**, **See all versions** replaces **Get a newer
+- In **Desktop settings**, **See the latest version** replaces **Get a newer
   version**, which appeared even when you had the latest `mere.run`.
 - While `mere.run` is starting, the editor says that it's checking the workflow
   instead of **Ready to run**.
